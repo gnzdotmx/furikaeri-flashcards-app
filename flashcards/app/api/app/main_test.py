@@ -46,3 +46,27 @@ def test_cors_allowed_in_production_with_explicit_origins():
     res = client.options("/api/health", headers={"Origin": "https://app.example.com"})
     allow_origin = res.headers.get("access-control-allow-origin")
     assert allow_origin == "https://app.example.com"
+
+
+def test_spa_static_files_fallback_to_index():
+    """SPAStaticFiles serves index.html for unknown client routes (deep links)."""
+    from fastapi import FastAPI
+
+    from app.main import SPAStaticFiles
+
+    tmp = Path(tempfile.mkdtemp(prefix="furikaeri_spa_static_"))
+    (tmp / "index.html").write_text(
+        "<!doctype html><title>Furikaeri SPA</title><div id='root'></div>\n",
+        encoding="utf-8",
+    )
+    app = FastAPI()
+    app.mount("/", SPAStaticFiles(directory=str(tmp), html=True), name="web")
+    client = TestClient(app)
+
+    for path in ("/", "/study", "/decks", "/search", "/study/deck-1/learn"):
+        res = client.get(path)
+        assert res.status_code == 200, path
+        assert "text/html" in res.headers.get("content-type", "")
+        assert "root" in res.text
+        assert "no-cache" in res.headers.get("cache-control", "").lower()
+

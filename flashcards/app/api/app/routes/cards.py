@@ -1,46 +1,196 @@
 """Decks, cards, notes, leeches, search."""
 
+import json
+from typing import Any, Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..auth import get_current_user_id
+from ..cards.types import json_dumps
 from ..db import connection
+from ..repositories.card_stars import CardStarRepository
 from ..repositories.card_study_notes import CardStudyNoteRepository
 from ..repositories.cards import CardRepository
 from ..repositories.decks import DeckRepository
+from ..repositories.folders import FolderRepository
 from ..repositories.notes import NoteRepository
 from ..repositories.reviews import ReviewRepository
+from ..services.card_edit import (
+    dumps_template,
+    parse_note_fields,
+    sync_note_fields_from_card,
+    template_payload_size_ok,
+    validate_template_object,
+)
+from ..services.deck_fork import (
+    fork_deck,
+    normalize_visibility,
+    slugify_deck_name,
+    unique_slug,
+)
 from ..settings import Settings, get_settings
 from ..study_config import get_study_config
 from ..exports.deck_export import export_deck_csv
 
-from .dependencies import get_sqlite_path
+from .dependencies import get_sqlite_path, require_deck_owner, require_deck_owner_access
 
 router = APIRouter()
 
 
 @router.get("/decks")
-def list_decks(settings: Settings = Depends(get_settings)):
-    with connection(settings.sqlite_path) as conn:
+def list_decks(
+    user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
+):
+    with connection(sqlite_path) as conn:
         decks = DeckRepository(conn)
-        return {"decks": decks.list_decks()}
+        return {"decks": decks.list_decks(owner_user_id=user_id, include_shared=True)}
+
+
+@router.get("/decks/public")
+def list_public_decks(
+    user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
+    limit: int | None = None,
+):
+    """Browse public decks (read-only library). Requires auth; fork separately."""
+    _ = user_id  # auth gate
+    if limit is None:
+        limit = get_study_config().limits.list_cards_limit
+    limit = max(1, min(int(limit), 500))
+    with connection(sqlite_path) as conn:
+        decks = DeckRepository(conn)
+        items = decks.list_public_decks(limit=limit)
+        out = []
+        for d in items:
+            row = dict(d)
+            row["card_count"] = decks.count_cards(str(d["id"]))
+            out.append(row)
+        return {"decks": out}
+
+
+class DeckPatchReq(BaseModel):
+    """Owner-only deck metadata update (visibility / slug / folder)."""
+
+    visibility: Literal["private", "public"] | None = None
+    slug: str | None = Field(default=None, max_length=80)
+    # Use empty string in JSON to clear; omit to leave unchanged. None alone is ambiguous with omit.
+    folder_id: str | None = Field(default=None, max_length=80)
+
+
+@router.patch("/decks/{deck_id}")
+def patch_deck(
+    req: DeckPatchReq,
+    deck: dict = Depends(require_deck_owner),
+    user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
+):
+    """Set deck visibility/slug and/or folder_id. Owner only.
+
+    Clearing folder: send ``{"folder_id": ""}`` (empty string → uncategorized).
+    """
+    fields_set = req.model_fields_set
+    if not fields_set:
+        raise HTTPException(status_code=422, detail="visibility, slug, or folder_id required")
+    if "visibility" not in fields_set and "slug" not in fields_set and "folder_id" not in fields_set:
+        raise HTTPException(status_code=422, detail="visibility, slug, or folder_id required")
+
+    deck_id = str(deck["id"])
+    wants_visibility = "visibility" in fields_set or "slug" in fields_set
+    wants_folder = "folder_id" in fields_set
+
+    # Shared/legacy NULL-owner decks cannot be published (no single owner).
+    if wants_visibility and deck.get("owner_user_id") is None:
+        raise HTTPException(status_code=403, detail="shared decks cannot change visibility")
+
+    with connection(sqlite_path) as conn:
+        decks = DeckRepository(conn)
+        updated = deck
+
+        if wants_visibility:
+            try:
+                visibility = (
+                    normalize_visibility(req.visibility)
+                    if req.visibility is not None
+                    else str(deck.get("visibility") or "private")
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+
+            if req.slug is not None and visibility == "private":
+                raise HTTPException(
+                    status_code=422,
+                    detail="slug only applies to public decks; set visibility=public",
+                )
+
+            slug: str | None = None
+            if visibility == "public":
+                raw_slug = (
+                    req.slug or deck.get("slug") or slugify_deck_name(str(deck.get("name") or "deck"))
+                ).strip()
+                if not raw_slug:
+                    raise HTTPException(status_code=422, detail="slug required for public decks")
+                if len(raw_slug) > 80:
+                    raise HTTPException(status_code=400, detail="slug too long")
+                slug = unique_slug(
+                    decks,
+                    slugify_deck_name(raw_slug) if req.slug else raw_slug,
+                    exclude_deck_id=deck_id,
+                )
+            updated = decks.update_visibility(deck_id, visibility=visibility, slug=slug)
+            if not updated:
+                raise HTTPException(status_code=404, detail="deck not found")
+
+        if wants_folder:
+            raw_folder = req.folder_id
+            if raw_folder is None or str(raw_folder).strip() == "":
+                folder_id: str | None = None
+            else:
+                folder_id = str(raw_folder).strip()
+                if len(folder_id) > 80:
+                    raise HTTPException(status_code=400, detail="folder_id too long")
+                folders = FolderRepository(conn)
+                folder = folders.get_folder(folder_id)
+                if not folder:
+                    raise HTTPException(status_code=404, detail="folder not found")
+                if not folders.is_owner(folder, user_id):
+                    raise HTTPException(status_code=403, detail="not folder owner")
+            updated = decks.update_folder_id(deck_id, folder_id)
+            if not updated:
+                raise HTTPException(status_code=404, detail="deck not found")
+
+        conn.commit()
+        return updated
+
+
+@router.post("/decks/{deck_id}/fork")
+def fork_public_deck(
+    deck_id: str,
+    user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
+):
+    """Clone a public deck into the caller's private library (no review_state)."""
+    if len(deck_id) > 80:
+        raise HTTPException(status_code=400, detail="deck_id too long")
+    with connection(sqlite_path) as conn:
+        try:
+            result = fork_deck(conn=conn, source_deck_id=deck_id, owner_user_id=user_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="deck not found") from None
+        conn.commit()
+        return result
 
 
 @router.delete("/decks/{deck_id}")
 def delete_deck(
-    deck_id: str,
-    user_id: str = Depends(get_current_user_id),
-    settings: Settings = Depends(get_settings),
+    deck: dict = Depends(require_deck_owner),
+    sqlite_path: str = Depends(get_sqlite_path),
 ):
-    del user_id  # route is authenticated; deck ownership is app-wide in current single-user model
-    if len(deck_id) > 80:
-        raise HTTPException(status_code=400, detail="deck_id too long")
-    with connection(settings.sqlite_path) as conn:
+    deck_id = str(deck["id"])
+    with connection(sqlite_path) as conn:
         decks = DeckRepository(conn)
-        deck = decks.get_deck(deck_id)
-        if not deck:
-            raise HTTPException(status_code=404, detail="deck not found")
         deleted = decks.delete_deck(deck_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="deck not found")
@@ -105,6 +255,108 @@ def list_deck_labels(
 
 class CardSuspendReq(BaseModel):
     suspended: bool = True
+
+
+class CardPatchReq(BaseModel):
+    """PATCH body: replace front and/or back template JSON objects."""
+
+    front: dict[str, Any] | None = None
+    back: dict[str, Any] | None = None
+
+
+@router.patch("/cards/{card_id}")
+def patch_card(
+    card_id: str,
+    req: CardPatchReq,
+    user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
+):
+    """Update a card's front/back JSON templates (deck owner only).
+
+    Also best-effort syncs overlapping fields into the parent note for CSV export.
+    Does not regenerate sibling cards from the same note.
+    """
+    if len(card_id) > 80:
+        raise HTTPException(status_code=400, detail="card_id too long")
+    if req.front is None and req.back is None:
+        raise HTTPException(status_code=422, detail="front or back required")
+
+    max_chars = int(get_study_config().import_.max_cell_chars_default)
+    try:
+        front = (
+            validate_template_object(req.front, max_chars=max_chars, label="front")
+            if req.front is not None
+            else None
+        )
+        back = (
+            validate_template_object(req.back, max_chars=max_chars, label="back")
+            if req.back is not None
+            else None
+        )
+        template_payload_size_ok(front, back, max_chars=max_chars)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    with connection(sqlite_path) as conn:
+        cards = CardRepository(conn)
+        card = cards.get_card_full_by_id(card_id)
+        if not card:
+            raise HTTPException(status_code=404, detail="card not found")
+
+        require_deck_owner_access(
+            deck_id=str(card["deck_id"]),
+            user_id=str(user_id),
+            sqlite_path=sqlite_path,
+        )
+
+        updated = cards.update_card_templates(
+            card_id,
+            front_template=dumps_template(front) if front is not None else None,
+            back_template=dumps_template(back) if back is not None else None,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="card not found")
+
+        note_id = card.get("note_id")
+        if note_id:
+            notes = NoteRepository(conn)
+            note = notes.get_note(str(note_id))
+            if note:
+                # Merge with existing templates when only one side was patched.
+                existing_front = front
+                existing_back = back
+                if existing_front is None and updated.get("front_template"):
+                    try:
+                        parsed = json.loads(updated["front_template"])
+                        existing_front = parsed if isinstance(parsed, dict) else {}
+                    except (json.JSONDecodeError, TypeError):
+                        existing_front = {}
+                if existing_back is None and updated.get("back_template"):
+                    try:
+                        parsed = json.loads(updated["back_template"])
+                        existing_back = parsed if isinstance(parsed, dict) else {}
+                    except (json.JSONDecodeError, TypeError):
+                        existing_back = {}
+                fields = parse_note_fields(note.get("fields_json"))
+                synced = sync_note_fields_from_card(
+                    source_type=str(note.get("source_type") or ""),
+                    fields=fields,
+                    front=existing_front,
+                    back=existing_back,
+                )
+                notes.update_fields_json(str(note_id), json_dumps(synced))
+
+        conn.commit()
+        return {
+            "id": updated["id"],
+            "note_id": updated["note_id"],
+            "deck_id": updated["deck_id"],
+            "card_type": updated["card_type"],
+            "front_template": updated["front_template"],
+            "back_template": updated["back_template"],
+            "tags_json": updated["tags_json"],
+            "created_at": updated["created_at"],
+        }
 
 
 @router.post("/cards/{card_id}/suspend")
@@ -204,6 +456,61 @@ def delete_card_study_note(
         return {"card_id": card_id, "deleted": True}
 
 
+@router.get("/cards/{card_id}/star")
+def get_card_star(
+    card_id: str,
+    user_id: str = Depends(get_current_user_id),
+    settings: Settings = Depends(get_settings),
+):
+    """Return whether the current user has starred this card."""
+    if len(card_id) > 80:
+        raise HTTPException(status_code=400, detail="card_id too long")
+    with connection(settings.sqlite_path) as conn:
+        cards = CardRepository(conn)
+        if not cards.get_card_by_id(card_id):
+            raise HTTPException(status_code=404, detail="card not found")
+        starred = CardStarRepository(conn).is_starred(user_id=user_id, card_id=card_id)
+        return {"card_id": card_id, "starred": starred}
+
+
+@router.post("/cards/{card_id}/star")
+def star_card(
+    card_id: str,
+    user_id: str = Depends(get_current_user_id),
+    settings: Settings = Depends(get_settings),
+):
+    """Star (bookmark) a card for the current user."""
+    if len(card_id) > 80:
+        raise HTTPException(status_code=400, detail="card_id too long")
+    with connection(settings.sqlite_path) as conn:
+        cards = CardRepository(conn)
+        if not cards.get_card_by_id(card_id):
+            raise HTTPException(status_code=404, detail="card not found")
+        CardStarRepository(conn).star(user_id=user_id, card_id=card_id)
+        conn.commit()
+        return {"card_id": card_id, "starred": True}
+
+
+@router.delete("/cards/{card_id}/star")
+def unstar_card(
+    card_id: str,
+    user_id: str = Depends(get_current_user_id),
+    settings: Settings = Depends(get_settings),
+):
+    """Remove the current user's star from a card."""
+    if len(card_id) > 80:
+        raise HTTPException(status_code=400, detail="card_id too long")
+    with connection(settings.sqlite_path) as conn:
+        cards = CardRepository(conn)
+        if not cards.get_card_by_id(card_id):
+            raise HTTPException(status_code=404, detail="card not found")
+        deleted = CardStarRepository(conn).unstar(user_id=user_id, card_id=card_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="star not found")
+        conn.commit()
+        return {"card_id": card_id, "starred": False}
+
+
 @router.get("/search/examples")
 def search_examples(q: str = "", limit: int | None = None, settings: Settings = Depends(get_settings)):
     """Search cards by word; matches front/back template text."""
@@ -237,16 +544,12 @@ def list_notes(
 
 @router.get("/exports/decks/{deck_id}/cards.csv")
 def export_deck_cards_csv(
-    deck_id: str,
+    deck: dict = Depends(require_deck_owner),
     user_id: str = Depends(get_current_user_id),
     sqlite_path: str = Depends(get_sqlite_path),
 ):
-    if len(deck_id) > 80:
-        raise HTTPException(status_code=400, detail="deck_id too long")
+    deck_id = str(deck["id"])
     with connection(sqlite_path) as conn:
-        deck = DeckRepository(conn).get_deck(deck_id)
-        if not deck:
-            raise HTTPException(status_code=404, detail="deck not found")
         csv_text, _ = export_deck_csv(conn, deck_id, export_user_id=user_id)
     return Response(
         content=csv_text,

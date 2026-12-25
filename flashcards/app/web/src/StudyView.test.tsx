@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { StudyView } from "./StudyView";
+import { PATHS } from "./routes";
 
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
@@ -14,6 +16,9 @@ vi.mock("./api", async (importOriginal) => {
       updated_at: "2020-01-01T00:00:00Z",
     }),
     deleteCardStudyNote: vi.fn().mockResolvedValue(undefined),
+    fetchCardStar: vi.fn().mockResolvedValue({ card_id: "", starred: false }),
+    starCard: vi.fn().mockResolvedValue({ card_id: "", starred: true }),
+    unstarCard: vi.fn().mockResolvedValue({ card_id: "", starred: false }),
   };
 });
 import {
@@ -42,14 +47,33 @@ const defaultProviderProps: Omit<StudyProviderProps, "children"> = {
   onLoadDeckCards: vi.fn().mockResolvedValue(undefined),
   userSettings: null,
   setUserSettings: vi.fn(),
-  setTab: vi.fn(),
 };
 
-function renderWithProvider(providerOverrides: Partial<Omit<StudyProviderProps, "children">> = {}) {
+function renderWithRouter(ui: React.ReactElement, initialEntry = PATHS.study) {
   return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path={PATHS.study} element={ui} />
+        <Route path={`${PATHS.study}/:deckId/:mode`} element={ui} />
+        <Route path={PATHS.decks} element={<div>Decks page</div>} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+function renderWithProvider(providerOverrides: Partial<Omit<StudyProviderProps, "children">> = {}) {
+  return renderWithRouter(
     <StudyProvider {...defaultProviderProps} {...providerOverrides}>
       <StudyView />
     </StudyProvider>
+  );
+}
+
+function renderStudyView(mockValue: StudyContextValue) {
+  return renderWithRouter(
+    <StudyContext.Provider value={mockValue}>
+      <StudyView />
+    </StudyContext.Provider>
   );
 }
 
@@ -59,12 +83,16 @@ function buildMockContext(overrides: Partial<StudyContextValue> = {}): StudyCont
     studyDecks: defaultDecks,
     studyLevel: "All",
     setStudyLevel: vi.fn(),
+    studyFolderId: "",
+    setStudyFolderId: vi.fn(),
+    folders: [],
     selectedDeckId: "deck-1",
     setSelectedDeckId: vi.fn(),
     session: null,
     current: null,
     revealed: false,
     setRevealed: vi.fn(),
+    updateCurrentCardTemplates: vi.fn(),
     furiganaMode: "hover",
     setFuriganaMode: vi.fn(),
     busy: false,
@@ -95,16 +123,45 @@ function buildMockContext(overrides: Partial<StudyContextValue> = {}): StudyCont
     onFuriganaChange: vi.fn(),
     onRevealToggle: vi.fn(),
     onRefreshDecks: vi.fn().mockResolvedValue(undefined),
-    setTab: vi.fn(),
     catchUpMode: false,
     setCatchUpMode: vi.fn(),
     includeListening: true,
     setIncludeListening: vi.fn(),
+    starredOnly: false,
+    setStarredOnly: vi.fn(),
+    sessionStarredOnly: false,
     studyFromExamples: false,
     setStudyFromExamples: vi.fn(),
     studyLabel: null,
     setStudyLabel: vi.fn(),
     onStartLabelSession: vi.fn().mockResolvedValue(undefined),
+    studyMode: "review",
+    setStudyMode: vi.fn(),
+    learnBatchSize: 10,
+    setLearnBatchSize: vi.fn(),
+    learnProgress: null,
+    learnSummary: null,
+    reviewSummary: null,
+    onLearnAnswer: vi.fn(),
+    writeFeedback: null,
+    onWriteAnswer: vi.fn(),
+    onWriteContinue: vi.fn(),
+    testQuestionCount: 20,
+    setTestQuestionCount: vi.fn(),
+    testProgress: null,
+    testSummary: null,
+    testFeedback: null,
+    onTestAnswer: vi.fn(),
+    onTestContinue: vi.fn(),
+    matchActive: false,
+    matchPairCount: 6,
+    setMatchPairCount: vi.fn(),
+    flashcardsActive: false,
+    flashcardsShuffle: false,
+    setFlashcardsShuffle: vi.fn(),
+    gravityActive: false,
+    gravitySpeed: "normal",
+    setGravitySpeed: vi.fn(),
     ...overrides,
   };
 }
@@ -128,6 +185,37 @@ describe("StudyView", () => {
     expect(listeningCheckbox).not.toBeChecked();
   });
 
+  it("Starred only checkbox is unchecked by default", async () => {
+    renderWithProvider();
+    await screen.findByText("Study");
+    fireEvent.click(screen.getByRole("button", { name: /settings/i }));
+    const starredCheckbox = screen.getByRole("checkbox", { name: /starred only/i });
+    expect(starredCheckbox).not.toBeChecked();
+  });
+
+  it("shows empty starred message when session ends with no starred cards", async () => {
+    const mockValue = buildMockContext({
+      session: {
+        session_id: "s1",
+        deck: { id: "d1", name: "Deck" },
+        due_now: 0,
+        due_today: 0,
+        new_available: 0,
+        new_limit: 0,
+        estimated_minutes: 0,
+      },
+      current: { kind: "done" },
+      sessionStarredOnly: true,
+      sessionReviewsDone: 0,
+      reviewSummary: null,
+      learnSummary: null,
+      testSummary: null,
+    });
+    renderStudyView(mockValue);
+    await screen.findByText("No starred cards");
+    expect(screen.getByText(/star cards during study/i)).toBeInTheDocument();
+  });
+
   it("shows Loading when decks is null", async () => {
     renderWithProvider({ decks: null });
     await screen.findByText("Study");
@@ -138,20 +226,15 @@ describe("StudyView", () => {
     renderWithProvider({ decks: [], selectedDeckId: "" });
     await screen.findByText("Study");
     expect(screen.getByText(/Import a CSV to get started/)).toBeInTheDocument();
-    const importBtn = screen.getByRole("button", { name: /^decks$/i });
-    expect(importBtn).toBeInTheDocument();
-    fireEvent.click(importBtn);
-    expect(defaultProviderProps.setTab).toHaveBeenCalledWith("import");
+    const decksLink = screen.getByRole("link", { name: /^decks$/i });
+    expect(decksLink).toBeInTheDocument();
+    expect(decksLink).toHaveAttribute("href", PATHS.decks);
   });
 
   it("calls onStartSession when Start is clicked with deck selected", async () => {
     const onStartSession = vi.fn().mockResolvedValue(undefined);
     const mockValue = buildMockContext({ onStartSession });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     const startBtn = screen.getByRole("button", { name: /^start$/i });
     expect(startBtn).not.toBeDisabled();
@@ -179,15 +262,24 @@ describe("StudyView", () => {
   it("calls setStudyLevel when Level select changes", async () => {
     const setStudyLevel = vi.fn();
     const mockValue = buildMockContext({ setStudyLevel });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     const levelSelect = screen.getByRole("combobox", { name: /level/i });
     fireEvent.change(levelSelect, { target: { value: "N5" } });
     expect(setStudyLevel).toHaveBeenCalledWith("N5");
+  });
+
+  it("calls setStudyFolderId when Folder select changes", async () => {
+    const setStudyFolderId = vi.fn();
+    const mockValue = buildMockContext({
+      setStudyFolderId,
+      folders: [{ id: "f1", name: "N3", owner_user_id: "u1" }],
+    });
+    renderStudyView(mockValue);
+    await screen.findByText("Study");
+    const folderSelect = screen.getByRole("combobox", { name: /^folder$/i });
+    fireEvent.change(folderSelect, { target: { value: "f1" } });
+    expect(setStudyFolderId).toHaveBeenCalledWith("f1");
   });
 
   it("toggles settings panel when Settings button clicked", async () => {
@@ -217,11 +309,7 @@ describe("StudyView", () => {
       streak_days: 0,
     };
     const mockValue = buildMockContext({ session, current: null });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("10")).toBeInTheDocument();
@@ -243,11 +331,7 @@ describe("StudyView", () => {
       streak_days: 0,
     };
     const mockValue = buildMockContext({ session, sessionGoalReached: true });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     const goalReachedBanner = screen.getByText(/goal reached/i).closest("[role=\"status\"]");
     expect(goalReachedBanner).toBeInTheDocument();
@@ -281,11 +365,7 @@ describe("StudyView", () => {
       },
     };
     const mockValue = buildMockContext({ session, current });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     const liveRegion = document.getElementById("study-live-region");
     expect(liveRegion).toBeInTheDocument();
@@ -293,6 +373,84 @@ describe("StudyView", () => {
     expect(liveRegion).toHaveAttribute("role", "status");
     expect(liveRegion?.textContent).toMatch(/Session started/);
     expect(liveRegion?.textContent).toMatch(/Card 1 of 7/);
+  });
+
+  it("shows mode picker with Review and Learn options when no session", async () => {
+    renderWithProvider();
+    await screen.findByText("Study");
+    expect(screen.getByRole("radiogroup", { name: /study mode/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^review$/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^learn$/i })).toBeInTheDocument();
+    expect(screen.getByText(/spaced repetition/i)).toBeInTheDocument();
+  });
+
+  it("shows review session summary when session is done", async () => {
+    const onEndSession = vi.fn();
+    const session = {
+      session_id: "s1",
+      deck: { id: "deck-1", name: "Test Deck" },
+      due_now: 0,
+      due_today: 0,
+      new_available: 0,
+      new_limit: 0,
+      estimated_minutes: 0,
+      streak_days: 2,
+    };
+    const mockValue = buildMockContext({
+      session,
+      current: { kind: "done" },
+      onEndSession,
+      reviewSummary: {
+        mode: "review",
+        cards_reviewed: 4,
+        again: 1,
+        hard: 0,
+        good: 2,
+        easy: 1,
+        duration_ms: 60_000,
+        streak_days: 2,
+        reviews_toward_daily_goal: 4,
+      },
+    });
+    renderStudyView(mockValue);
+    await screen.findByText("Review session complete");
+    expect(screen.getByText("cards reviewed")).toBeInTheDocument();
+    expect(screen.getByText("75%")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^done$/i }));
+    expect(onEndSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows batch size selector when Learn mode is selected", async () => {
+    const mockValue = buildMockContext({ studyMode: "learn" });
+    renderStudyView(mockValue);
+    await screen.findByText("Study");
+    expect(screen.getByRole("combobox", { name: /learn batch size/i })).toBeInTheDocument();
+  });
+
+  it("shows learn progress when learn session is active", async () => {
+    const session = {
+      session_id: "s1",
+      mode: "learn" as const,
+      deck: { id: "deck-1", name: "Test Deck" },
+      due_now: 0,
+      due_today: 0,
+      new_available: 0,
+      new_limit: 3,
+      estimated_minutes: 1,
+      batch_total: 3,
+      mastered_count: 1,
+    };
+    const mockValue = buildMockContext({
+      session,
+      learnProgress: { mastered_count: 1, batch_total: 3, retries: 0, answers: 2 },
+    });
+    renderStudyView(mockValue);
+    await screen.findByText("Study");
+    const progressLabel = document.querySelector(".sessionLearnProgress .sessionProgressLabel");
+    expect(progressLabel?.textContent).toMatch(/1\s*\/\s*3 mastered/);
+    const bar = document.querySelector(".sessionLearnProgress progress") as HTMLProgressElement | null;
+    expect(bar?.value).toBe(1);
+    expect(bar?.max).toBe(3);
   });
 
   it("card region is focusable and has accessible name when session active", async () => {
@@ -323,11 +481,7 @@ describe("StudyView", () => {
       },
     };
     const mockValue = buildMockContext({ session, current });
-    render(
-      <StudyContext.Provider value={mockValue}>
-        <StudyView />
-      </StudyContext.Provider>
-    );
+    renderStudyView(mockValue);
     await screen.findByText("Study");
     const cardRegion = screen.getByRole("region", { name: /current card/i });
     expect(cardRegion).toHaveAttribute("tabindex", "-1");
@@ -344,7 +498,7 @@ describe("useStudy", () => {
   });
 
   it("returns context value when used inside StudyProvider", () => {
-    render(
+    renderWithRouter(
       <StudyProvider {...defaultProviderProps}>
         <StudyViewConsumer />
       </StudyProvider>

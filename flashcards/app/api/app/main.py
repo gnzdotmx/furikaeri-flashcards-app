@@ -1,7 +1,8 @@
 import sys
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .logging_config import configure as configure_logging
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,8 +14,33 @@ from .settings import load_settings
 from .version import APP_VERSION
 from .repositories.users import UserRepository
 from .middleware.auth_session import auth_session_middleware
+from .middleware.csrf import csrf_middleware
 from .middleware.rate_limit import rate_limit_middleware
 from .middleware.security_headers import security_headers_middleware
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve index.html for unknown paths so client-side routes deep-link correctly."""
+
+    @staticmethod
+    def _discourage_html_caching(response, path: str):
+        """Keep hashed /assets/* cacheable; always revalidate HTML entrypoints."""
+        content_type = response.headers.get("content-type", "")
+        is_html = "text/html" in content_type or path == "index.html" or path.endswith(".html")
+        if is_html:
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        try:
+            response = await super().get_response(path, scope)
+        except (HTTPException, StarletteHTTPException) as exc:
+            if exc.status_code != 404 or path == "index.html":
+                raise
+            response = await super().get_response("index.html", scope)
+            return self._discourage_html_caching(response, "index.html")
+        return self._discourage_html_caching(response, path)
 
 
 def create_app() -> FastAPI:
@@ -34,8 +60,9 @@ def create_app() -> FastAPI:
 
     Path(settings.audio_cache_dir).mkdir(parents=True, exist_ok=True)
 
-    # Middleware order: auth session, then rate limit, then security headers
+    # Middleware order (last registered = outermost): auth → csrf → rate limit → security headers
     app.middleware("http")(auth_session_middleware)
+    app.middleware("http")(csrf_middleware)
     app.middleware("http")(rate_limit_middleware)
     app.middleware("http")(security_headers_middleware)
 
@@ -48,7 +75,7 @@ def create_app() -> FastAPI:
             allow_origins=cors_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Content-Type", "Authorization"],
+            allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"],
             max_age=600,
         )
 
@@ -85,7 +112,7 @@ def create_app() -> FastAPI:
     if settings.serve_web:
         static_dir = Path(__file__).resolve().parent / "static"
         if static_dir.is_dir():
-            app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="web")
+            app.mount("/", SPAStaticFiles(directory=str(static_dir), html=True), name="web")
     return app
 
 
@@ -94,4 +121,3 @@ if "pytest" not in sys.modules:
     app = create_app()
 else:
     app = None
-

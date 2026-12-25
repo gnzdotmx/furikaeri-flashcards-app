@@ -17,6 +17,8 @@ _PUBLIC_PATHS = frozenset({
     "/api/version",
     "/api/auth/register",
     "/api/auth/login",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
 })
 
 

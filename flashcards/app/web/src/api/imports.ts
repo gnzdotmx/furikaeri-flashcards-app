@@ -1,4 +1,4 @@
-import { authHeaders } from "./core";
+import { apiFetchInit } from "./core";
 
 export type ImportResult = {
   ok: boolean;
@@ -35,11 +35,7 @@ export async function syncImport(
   fd.append("merge_existing", mergeExisting);
   fd.append("has_header", hasHeader ? "true" : "false");
   fd.append("file", file);
-  const res = await fetch("/api/imports/sync", {
-    method: "POST",
-    body: fd,
-    headers: authHeaders(),
-  });
+  const res = await fetch("/api/imports/sync", apiFetchInit({ method: "POST", body: fd }));
   const body = await res.json();
   if (!res.ok) throw new Error(body?.detail ?? `sync import failed: ${res.status}`);
   return body as SyncImportResult;
@@ -57,11 +53,7 @@ export async function importGrammar(
   }
   fd.append("merge_policy", "overwrite");
   fd.append("file", file);
-  const res = await fetch("/api/imports/grammar", {
-    method: "POST",
-    body: fd,
-    headers: authHeaders(),
-  });
+  const res = await fetch("/api/imports/grammar", apiFetchInit({ method: "POST", body: fd }));
   const body = await res.json();
   if (!res.ok) throw new Error(body?.detail ?? `import failed: ${res.status}`);
   return body as ImportResult;
@@ -75,11 +67,7 @@ export async function importGenericVocab(file: File, level: string, deckName?: s
   }
   fd.append("merge_policy", "overwrite");
   fd.append("file", file);
-  const res = await fetch("/api/imports/vocabulary", {
-    method: "POST",
-    body: fd,
-    headers: authHeaders(),
-  });
+  const res = await fetch("/api/imports/vocabulary", apiFetchInit({ method: "POST", body: fd }));
   const body = await res.json();
   if (!res.ok) throw new Error(body?.detail ?? `import failed: ${res.status}`);
   return body as ImportResult;
@@ -93,11 +81,7 @@ export async function importKanji(file: File, level: string, deckName?: string):
   }
   fd.append("merge_policy", "overwrite");
   fd.append("file", file);
-  const res = await fetch("/api/imports/kanji", {
-    method: "POST",
-    body: fd,
-    headers: authHeaders(),
-  });
+  const res = await fetch("/api/imports/kanji", apiFetchInit({ method: "POST", body: fd }));
   const body = await res.json();
   if (!res.ok) throw new Error(body?.detail ?? `import failed: ${res.status}`);
   return body as ImportResult;

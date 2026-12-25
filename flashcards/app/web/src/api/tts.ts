@@ -1,9 +1,9 @@
-import { authHeaders } from "./core";
+import { apiFetchInit } from "./core";
 
 export async function fetchTtsKana(text: string): Promise<string> {
   const res = await fetch(
     `/api/tts/to-kana?${new URLSearchParams({ text, lang: "ja-JP" })}`,
-    { headers: authHeaders() }
+    apiFetchInit(),
   );
   const raw = await res.text();
   let body: { kana?: string } | null = null;
@@ -17,11 +17,14 @@ export async function fetchTtsKana(text: string): Promise<string> {
 }
 
 export async function tts(text: string, rate: number): Promise<{ url: string }> {
-  const res = await fetch("/api/tts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ text, lang: "ja-JP", rate }),
-  });
+  const res = await fetch(
+    "/api/tts",
+    apiFetchInit({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang: "ja-JP", rate }),
+    }),
+  );
   const raw = await res.text();
   let body: { detail?: string; url?: string } | null = null;
   try {

@@ -1,5 +1,7 @@
 FROM node:20-alpine@sha256:b88333c42c23fbd91596ebd7fd10de239cedab9617de04142dde7315e3bc0afa AS web-build
 WORKDIR /web
+# Skip Playwright browser download during image builds (browsers are for make e2e / CI only).
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY web/package.json web/package-lock.json /web/
 RUN npm ci
 COPY web/index.html /web/index.html

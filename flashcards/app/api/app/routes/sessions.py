@@ -26,10 +26,16 @@ class SessionStartReq(BaseModel):
     deck_id: str = Field(..., min_length=1, max_length=80)
     mode: str = Field(default="mixed", max_length=32)
     new_cards_per_day: int | None = Field(default=None, ge=0, le=200)
+    batch_size: int | None = Field(default=None, ge=1, le=50, description="Required for learn mode.")
+    question_count: int | None = Field(default=None, ge=1, le=200, description="Required for test mode.")
     catch_up: bool = Field(default=False, description="If true, new_limit=0 for this session (clear backlog only).")
     include_listening: bool = Field(
         default=True,
         description="If false, vocab_listening cards are excluded from this session (e.g. when user can't play sounds).",
+    )
+    starred_only: bool = Field(
+        default=False,
+        description="If true, only cards starred by the current user are included in this session.",
     )
 
 
@@ -53,6 +59,78 @@ def start_session(
         deck = DeckRepository(conn).get_deck(req.deck_id)
         if not deck:
             raise HTTPException(status_code=404, detail="deck not found")
+
+        if req.mode == "learn":
+            if req.batch_size is None:
+                raise HTTPException(status_code=400, detail="batch_size required for learn mode")
+            try:
+                sid, learn_meta = start_session_svc(
+                    conn,
+                    user_id=user_id,
+                    deck_id=req.deck_id,
+                    mode=req.mode,
+                    new_limit=0,
+                    include_listening=req.include_listening,
+                    batch_size=req.batch_size,
+                    starred_only=req.starred_only,
+                )
+            except ValueError as e:
+                msg = str(e)
+                if "no cards available" in msg:
+                    raise HTTPException(status_code=400, detail=msg) from e
+                raise HTTPException(status_code=400, detail=msg) from e
+
+            progress = learn_meta or {"mastered_count": 0, "batch_total": 0, "retries": 0, "answers": 0}
+            return {
+                "session_id": sid,
+                "mode": "learn",
+                "deck": {"id": deck["id"], "name": deck["name"]},
+                "batch_size": progress.get("batch_total", 0),
+                "batch_total": progress.get("batch_total", 0),
+                "mastered_count": progress.get("mastered_count", 0),
+                "due_now": 0,
+                "due_today": 0,
+                "new_available": 0,
+                "new_limit": progress.get("batch_total", 0),
+                "estimated_minutes": round((progress.get("batch_total", 0) * sess_cfg.estimated_seconds_per_review) / 60.0, 1),
+                "leech_count": 0,
+            }
+
+        if req.mode == "test":
+            if req.question_count is None:
+                raise HTTPException(status_code=400, detail="question_count required for test mode")
+            try:
+                sid, test_meta = start_session_svc(
+                    conn,
+                    user_id=user_id,
+                    deck_id=req.deck_id,
+                    mode=req.mode,
+                    new_limit=0,
+                    include_listening=req.include_listening,
+                    question_count=req.question_count,
+                    starred_only=req.starred_only,
+                )
+            except ValueError as e:
+                msg = str(e)
+                raise HTTPException(status_code=400, detail=msg) from e
+
+            progress = test_meta or {"answered": 0, "total": 0, "correct_count": 0, "current_index": 0}
+            total = int(progress.get("total") or 0)
+            return {
+                "session_id": sid,
+                "mode": "test",
+                "deck": {"id": deck["id"], "name": deck["name"]},
+                "question_count": total,
+                "total": total,
+                "correct_count": progress.get("correct_count", 0),
+                "answered": progress.get("answered", 0),
+                "due_now": 0,
+                "due_today": 0,
+                "new_available": 0,
+                "new_limit": total,
+                "estimated_minutes": round((total * sess_cfg.estimated_seconds_per_review) / 60.0, 1),
+                "leech_count": 0,
+            }
 
         cards = CardRepository(conn)
         due_now = cards.count_due_now(deck_id=req.deck_id, user_id=user_id, now_iso=isoformat_z(now))
@@ -82,9 +160,10 @@ def start_session(
         elif leech_count >= sess_cfg.leech_count_cap_3:
             recommended_new = min(recommended_new, 3)
 
-        sid = start_session_svc(
+        sid, _learn_meta = start_session_svc(
             conn, user_id=user_id, deck_id=req.deck_id, mode=req.mode,
             new_limit=recommended_new, include_listening=req.include_listening,
+            starred_only=req.starred_only,
         )
 
         est_cards = due_now + min(new_available, recommended_new)
@@ -143,7 +222,19 @@ def session_next(
 
 class SessionAnswerReq(BaseModel):
     card_id: str = Field(..., min_length=1, max_length=80)
-    rating: str = Field(..., pattern="^(again|hard|good|easy)$")
+    rating: str | None = Field(default=None, pattern="^(again|hard|good|easy)$")
+    know: bool | None = Field(default=None, description="Learn mode: true if known, false to re-queue.")
+    typed_answer: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Write mode: typed answer; server validates and maps to rating.",
+    )
+    selected_option: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description="Test mode: index of the selected choice.",
+    )
     time_ms: int = Field(default=0, ge=0, le=600000)
     hints_used: int = Field(default=0, ge=0, le=100)
 
@@ -160,6 +251,10 @@ def session_answer(
         raise HTTPException(status_code=400, detail="session_id too long")
     answer_requests_received[0] += 1
 
+    typed = req.typed_answer.strip() if isinstance(req.typed_answer, str) else None
+    if typed == "":
+        typed = None
+
     with connection(sqlite_path) as conn:
         sessions = SessionRepository(conn)
         sess = sessions.get_session(session_id)
@@ -168,7 +263,33 @@ def session_answer(
         if sess["user_id"] != current_user_id:
             raise HTTPException(status_code=403, detail="session does not belong to current user")
 
-        return process_answer_svc(
-            conn, sess, session_id,
-            card_id=req.card_id, rating=req.rating, time_ms=req.time_ms, hints_used=req.hints_used,
-        )
+        if sess.get("mode") == "test":
+            if req.selected_option is None:
+                raise HTTPException(status_code=400, detail="selected_option required for test mode")
+            try:
+                return process_answer_svc(
+                    conn,
+                    sess,
+                    session_id,
+                    card_id=req.card_id,
+                    rating="again",
+                    time_ms=req.time_ms,
+                    hints_used=req.hints_used,
+                    selected_option=req.selected_option,
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+
+        if typed is None and not req.rating:
+            raise HTTPException(status_code=400, detail="rating or typed_answer required")
+        rating = req.rating or "again"
+
+        try:
+            return process_answer_svc(
+                conn, sess, session_id,
+                card_id=req.card_id, rating=rating, time_ms=req.time_ms, hints_used=req.hints_used,
+                know=req.know,
+                typed_answer=typed,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e

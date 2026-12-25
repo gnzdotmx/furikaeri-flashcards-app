@@ -1,5 +1,18 @@
-import React, { useCallback, useState } from "react";
-import { deleteDeck, downloadDeckImportFormatCsv } from "../api";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  createFolder,
+  deleteDeck,
+  deleteFolder,
+  downloadDeckImportFormatCsv,
+  fetchPublicDecks,
+  forkDeck,
+  patchDeckFolder,
+  patchDeckVisibility,
+  renameFolder,
+  type Deck,
+  type DeckVisibility,
+  type Folder,
+} from "../api";
 import { useApp } from "../context/AppContext";
 import { deckLevel, deckSourceType } from "../utils";
 import type { ImportResult, SyncImportResult, SyncMergeExisting, SyncSourceType } from "../api";
@@ -52,12 +65,54 @@ export function ImportTab(props: ImportTabProps) {
     onImportKanji,
     onSyncImport,
   } = props;
-  const { decks, busy, setError, onRefreshDecks, selectedDeckId, setSelectedDeckId } = useApp();
+  const { decks, folders, busy, setError, onRefreshDecks, onRefreshFolders, selectedDeckId, setSelectedDeckId } =
+    useApp();
   const [exportDeckId, setExportDeckId] = useState<string>("");
   const [exportBusy, setExportBusy] = useState(false);
   const [deleteDeckId, setDeleteDeckId] = useState<string>("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [activeImportSource, setActiveImportSource] = useState<"grammar" | "vocabulary" | "kanji">("grammar");
+  const [visibilityDeckId, setVisibilityDeckId] = useState<string>("");
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
+  const [publicDecks, setPublicDecks] = useState<Deck[] | null>(null);
+  const [publicBusy, setPublicBusy] = useState(false);
+  const [forkBusyId, setForkBusyId] = useState<string>("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [renameFolderId, setRenameFolderId] = useState<string>("");
+  const [renameFolderValue, setRenameFolderValue] = useState("");
+  const [assignDeckId, setAssignDeckId] = useState<string>("");
+  const [assignFolderId, setAssignFolderId] = useState<string>("");
+
+  const ownedDecks = (decks ?? []).filter((d) => d.owner_user_id != null);
+  const folderList: Folder[] = folders ?? [];
+  const visibilityTarget = (decks ?? []).find((d) => d.id === visibilityDeckId);
+  const currentVisibility: DeckVisibility =
+    visibilityTarget?.visibility === "public" ? "public" : "private";
+
+  const folderNameById = (id: string | null | undefined) => {
+    if (!id) return "Uncategorized";
+    return folderList.find((f) => f.id === id)?.name ?? "Unknown folder";
+  };
+
+  const decksInFolder = (folderId: string | null) =>
+    (decks ?? []).filter((d) => (folderId == null ? !d.folder_id : d.folder_id === folderId));
+
+  const refreshPublicDecks = useCallback(async () => {
+    setPublicBusy(true);
+    try {
+      const list = await fetchPublicDecks();
+      setPublicDecks(list);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load public library");
+    } finally {
+      setPublicBusy(false);
+    }
+  }, [setError]);
+
+  useEffect(() => {
+    void refreshPublicDecks();
+  }, [refreshPublicDecks]);
 
   const onExportCsv = useCallback(async () => {
     if (!exportDeckId) return;
@@ -81,13 +136,113 @@ export function ImportTab(props: ImportTabProps) {
       await deleteDeck(deleteDeckId);
       if (selectedDeckId === deleteDeckId) setSelectedDeckId("");
       await onRefreshDecks();
+      await refreshPublicDecks();
       setDeleteDeckId("");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Delete failed");
     } finally {
       setDeleteBusy(false);
     }
-  }, [deleteDeckId, onRefreshDecks, selectedDeckId, setError, setSelectedDeckId]);
+  }, [deleteDeckId, onRefreshDecks, refreshPublicDecks, selectedDeckId, setError, setSelectedDeckId]);
+
+  const onToggleVisibility = useCallback(async () => {
+    if (!visibilityDeckId) return;
+    setError(null);
+    setVisibilityBusy(true);
+    try {
+      const next: DeckVisibility = currentVisibility === "public" ? "private" : "public";
+      await patchDeckVisibility(visibilityDeckId, next);
+      await onRefreshDecks();
+      await refreshPublicDecks();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to update visibility");
+    } finally {
+      setVisibilityBusy(false);
+    }
+  }, [currentVisibility, onRefreshDecks, refreshPublicDecks, setError, visibilityDeckId]);
+
+  const onForkDeck = useCallback(
+    async (deckId: string) => {
+      setError(null);
+      setForkBusyId(deckId);
+      try {
+        const result = await forkDeck(deckId);
+        await onRefreshDecks();
+        setSelectedDeckId(result.deck_id);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Fork failed");
+      } finally {
+        setForkBusyId("");
+      }
+    },
+    [onRefreshDecks, setError, setSelectedDeckId],
+  );
+
+  const onCreateFolder = useCallback(async () => {
+    const name = newFolderName.trim();
+    if (!name) return;
+    setError(null);
+    setFolderBusy(true);
+    try {
+      await createFolder(name);
+      setNewFolderName("");
+      await onRefreshFolders();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to create folder");
+    } finally {
+      setFolderBusy(false);
+    }
+  }, [newFolderName, onRefreshFolders, setError]);
+
+  const onRenameFolder = useCallback(async () => {
+    const name = renameFolderValue.trim();
+    if (!renameFolderId || !name) return;
+    setError(null);
+    setFolderBusy(true);
+    try {
+      await renameFolder(renameFolderId, name);
+      setRenameFolderId("");
+      setRenameFolderValue("");
+      await onRefreshFolders();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to rename folder");
+    } finally {
+      setFolderBusy(false);
+    }
+  }, [onRefreshFolders, renameFolderId, renameFolderValue, setError]);
+
+  const onDeleteFolder = useCallback(
+    async (folderId: string) => {
+      setError(null);
+      setFolderBusy(true);
+      try {
+        await deleteFolder(folderId);
+        await onRefreshFolders();
+        await onRefreshDecks();
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Failed to delete folder");
+      } finally {
+        setFolderBusy(false);
+      }
+    },
+    [onRefreshDecks, onRefreshFolders, setError],
+  );
+
+  const onAssignDeckFolder = useCallback(async () => {
+    if (!assignDeckId) return;
+    setError(null);
+    setFolderBusy(true);
+    try {
+      await patchDeckFolder(assignDeckId, assignFolderId || null);
+      await onRefreshDecks();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to assign folder");
+    } finally {
+      setFolderBusy(false);
+    }
+  }, [assignDeckId, assignFolderId, onRefreshDecks, setError]);
+
+  const ownedPublicIds = new Set(ownedDecks.filter((d) => d.visibility === "public").map((d) => d.id));
 
   return (
     <section className="panel">
@@ -95,7 +250,9 @@ export function ImportTab(props: ImportTabProps) {
         <div>
           <div className="panelTitle">Decks</div>
           <div className="panelSubtitle">
-            Import grammar, vocabulary, and kanji from CSV, or export a deck in the same header-based format for editing and re-import.
+            Import grammar, vocabulary, and kanji from CSV, or export a deck in the same header-based format
+            for editing and re-import. Decks you import are private to your account. Publish a deck to the
+            public library so others can copy it into theirs.
           </div>
         </div>
       </div>
@@ -208,6 +365,303 @@ export function ImportTab(props: ImportTabProps) {
             </form>
           </div>
         ) : null}
+      </div>
+
+      <div className="panelSubcard" style={{ marginTop: "1rem" }} aria-labelledby="folders-heading">
+        <div className="panelSubTitle" id="folders-heading">
+          Folders
+        </div>
+        <p className="muted" style={{ marginBottom: "0.75rem", fontSize: "0.9rem" }}>
+          Group decks into folders (for example N3 vs N2). Deleting a folder moves its decks back to
+          Uncategorized.
+        </p>
+        <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.75rem" }}>
+          <label className="label" style={{ flex: "1 1 12rem", minWidth: 0 }}>
+            New folder
+            <input
+              className="input"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              disabled={busy || folderBusy}
+              placeholder="e.g. JLPT N3"
+              aria-label="New folder name"
+              maxLength={80}
+            />
+          </label>
+          <button
+            type="button"
+            className="button buttonSecondary"
+            onClick={() => void onCreateFolder()}
+            disabled={!newFolderName.trim() || busy || folderBusy}
+          >
+            {folderBusy ? "Saving…" : "Create folder"}
+          </button>
+        </div>
+
+        {folderList.length === 0 && (decks ?? []).length === 0 ? (
+          <p className="muted">No folders yet. Create one, then assign decks below.</p>
+        ) : (
+          <ul className="folderTree" style={{ listStyle: "none", padding: 0, margin: "0 0 1rem" }}>
+            {folderList.map((f) => {
+              const members = decksInFolder(f.id);
+              const isRenaming = renameFolderId === f.id;
+              return (
+                <li
+                  key={f.id}
+                  style={{
+                    padding: "0.5rem 0",
+                    borderBottom: "1px solid var(--border, #ddd)",
+                  }}
+                >
+                  <div className="row" style={{ alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                    {isRenaming ? (
+                      <>
+                        <input
+                          className="input"
+                          value={renameFolderValue}
+                          onChange={(e) => setRenameFolderValue(e.target.value)}
+                          disabled={busy || folderBusy}
+                          aria-label={`Rename folder ${f.name}`}
+                          style={{ flex: "1 1 10rem", minWidth: 0 }}
+                          maxLength={80}
+                        />
+                        <button
+                          type="button"
+                          className="button buttonSecondary"
+                          onClick={() => void onRenameFolder()}
+                          disabled={!renameFolderValue.trim() || busy || folderBusy}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className="button buttonSecondary"
+                          onClick={() => {
+                            setRenameFolderId("");
+                            setRenameFolderValue("");
+                          }}
+                          disabled={busy || folderBusy}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <strong style={{ flex: "1 1 8rem" }}>{f.name}</strong>
+                        <span className="muted" style={{ fontSize: "0.85rem" }}>
+                          {members.length} deck{members.length === 1 ? "" : "s"}
+                        </span>
+                        <button
+                          type="button"
+                          className="button buttonSecondary"
+                          onClick={() => {
+                            setRenameFolderId(f.id);
+                            setRenameFolderValue(f.name);
+                          }}
+                          disabled={busy || folderBusy}
+                          aria-label={`Rename folder ${f.name}`}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="button buttonSecondary"
+                          onClick={() => void onDeleteFolder(f.id)}
+                          disabled={busy || folderBusy}
+                          aria-label={`Delete folder ${f.name}`}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {members.length > 0 ? (
+                    <ul style={{ listStyle: "none", padding: "0.35rem 0 0 1rem", margin: 0 }}>
+                      {members.map((d) => (
+                        <li key={d.id} className="muted" style={{ fontSize: "0.9rem" }}>
+                          {d.name}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+            <li style={{ padding: "0.5rem 0" }}>
+              <div className="row" style={{ alignItems: "center", gap: "0.5rem" }}>
+                <strong style={{ flex: "1 1 8rem" }}>Uncategorized</strong>
+                <span className="muted" style={{ fontSize: "0.85rem" }}>
+                  {decksInFolder(null).length} deck{decksInFolder(null).length === 1 ? "" : "s"}
+                </span>
+              </div>
+              {decksInFolder(null).length > 0 ? (
+                <ul style={{ listStyle: "none", padding: "0.35rem 0 0 1rem", margin: 0 }}>
+                  {decksInFolder(null).map((d) => (
+                    <li key={d.id} className="muted" style={{ fontSize: "0.9rem" }}>
+                      {d.name}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          </ul>
+        )}
+
+        <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: "0.75rem" }}>
+          <label className="label" style={{ flex: "1 1 10rem", minWidth: 0 }}>
+            Deck
+            <select
+              className="input"
+              value={assignDeckId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setAssignDeckId(id);
+                const deck = (decks ?? []).find((d) => d.id === id);
+                setAssignFolderId(deck?.folder_id ?? "");
+              }}
+              disabled={busy || folderBusy}
+              aria-label="Deck to assign to folder"
+            >
+              <option value="">— Select deck —</option>
+              {(decks ?? []).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({folderNameById(d.folder_id)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="label" style={{ flex: "1 1 10rem", minWidth: 0 }}>
+            Folder
+            <select
+              className="input"
+              value={assignFolderId}
+              onChange={(e) => setAssignFolderId(e.target.value)}
+              disabled={!assignDeckId || busy || folderBusy}
+              aria-label="Folder for selected deck"
+            >
+              <option value="">Uncategorized</option>
+              {folderList.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="button buttonSecondary"
+            onClick={() => void onAssignDeckFolder()}
+            disabled={!assignDeckId || busy || folderBusy}
+            aria-label="Assign deck to folder"
+          >
+            Assign
+          </button>
+        </div>
+      </div>
+
+      <div className="panelSubcard" style={{ marginTop: "1rem" }} aria-labelledby="public-library-heading">
+        <div className="panelSubTitle" id="public-library-heading">
+          Public library
+        </div>
+        <p className="muted" style={{ marginBottom: "0.75rem", fontSize: "0.9rem" }}>
+          Browse decks shared by other users on this instance. Copy adds an independent private deck to your
+          library (study progress is not shared).
+        </p>
+        {publicBusy && publicDecks == null ? (
+          <p className="muted">Loading…</p>
+        ) : (publicDecks ?? []).length === 0 ? (
+          <p className="muted">No public decks yet. Publish one of yours below.</p>
+        ) : (
+          <ul className="publicDeckList" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {(publicDecks ?? []).map((d) => {
+              const isMine = ownedPublicIds.has(d.id);
+              return (
+                <li
+                  key={d.id}
+                  className="row"
+                  style={{
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    flexWrap: "wrap",
+                    padding: "0.5rem 0",
+                    borderBottom: "1px solid var(--border, #ddd)",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: "1 1 12rem" }}>
+                    <div style={{ fontWeight: 600 }}>{d.name}</div>
+                    <div className="muted" style={{ fontSize: "0.85rem" }}>
+                      {typeof d.card_count === "number" ? `${d.card_count} cards` : "—"}
+                      {d.slug ? ` · ${d.slug}` : ""}
+                      {isMine ? " · yours" : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="button buttonSecondary"
+                    disabled={busy || !!forkBusyId || isMine}
+                    onClick={() => void onForkDeck(d.id)}
+                    aria-label={isMine ? `${d.name} is already yours` : `Copy ${d.name} to my library`}
+                  >
+                    {forkBusyId === d.id ? "Copying…" : isMine ? "Yours" : "Copy to my library"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="row" style={{ marginTop: "0.75rem" }}>
+          <button
+            type="button"
+            className="button buttonSecondary"
+            onClick={() => void refreshPublicDecks()}
+            disabled={publicBusy || busy}
+          >
+            {publicBusy ? "Refreshing…" : "Refresh library"}
+          </button>
+        </div>
+      </div>
+
+      <div className="panelSubcard" style={{ marginTop: "1rem" }}>
+        <div className="panelSubTitle">Publish / unpublish</div>
+        <p className="muted" style={{ marginBottom: "0.75rem", fontSize: "0.9rem" }}>
+          Make one of your decks public so others can copy it, or switch it back to private.
+        </p>
+        <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: "0.75rem" }}>
+          <label className="label" style={{ flex: "1 1 12rem", minWidth: 0 }}>
+            Your deck
+            <select
+              className="input"
+              value={visibilityDeckId}
+              onChange={(e) => setVisibilityDeckId(e.target.value)}
+              disabled={busy || visibilityBusy}
+              aria-label="Deck to publish or unpublish"
+            >
+              <option value="">— Select deck —</option>
+              {ownedDecks.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {d.visibility === "public" ? " (public)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="button buttonSecondary"
+            onClick={() => void onToggleVisibility()}
+            disabled={!visibilityDeckId || busy || visibilityBusy}
+            aria-label={
+              currentVisibility === "public" ? "Make selected deck private" : "Make selected deck public"
+            }
+          >
+            {visibilityBusy
+              ? "Updating…"
+              : currentVisibility === "public"
+                ? "Make private"
+                : "Make public"}
+          </button>
+        </div>
       </div>
 
       <div className="panelSubcard exportSection importExportSection" style={{ marginTop: "1rem" }}>

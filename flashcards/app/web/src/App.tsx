@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
   fetchSearchExamples,
   fetchUserSettings,
@@ -26,8 +27,9 @@ import {
   MetricsTab,
   SearchTab,
 } from "./tabs";
+import { NAV_ITEMS, PATHS, isNavActive } from "./routes";
 
-/** Auth gate: landing (login/register) when not authenticated; tabbed app when authenticated. */
+/** Auth gate: landing when not authenticated; routed app when authenticated. */
 export default function App() {
   const { isAuthenticated, authLoading } = useAuth();
   if (!isAuthenticated && !authLoading) {
@@ -46,17 +48,18 @@ export default function App() {
   }
   return (
     <AppProvider>
-      <TabbedApp />
+      <AuthenticatedApp />
     </AppProvider>
   );
 }
 
-/** Tabbed main app (Study, Import, Decks, etc.). Only mounted when user is authenticated. */
-function TabbedApp() {
+/** Shell + routes for Study, Decks, Search, Metrics, Leeches. */
+function AuthenticatedApp() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const {
-    tab,
-    setTab,
     decks,
+    folders,
     selectedDeckId,
     setSelectedDeckId,
     error,
@@ -84,21 +87,25 @@ function TabbedApp() {
   const [syncMergeExisting, setSyncMergeExisting] = useState<SyncMergeExisting>("skip");
   const [userSettings, setUserSettings] = useState<{ daily_goal_reviews: number | null } | null>(null);
 
-  // Load user settings (e.g. daily goal) when opening Study tab
+  const onStudyPath =
+    location.pathname === PATHS.study || location.pathname.startsWith(`${PATHS.study}/`);
+  const onSearchPath = location.pathname === PATHS.search;
+
+  // Load user settings (e.g. daily goal) when opening Study
   useEffect(() => {
-    if (tab !== "study") return;
+    if (!onStudyPath) return;
     fetchUserSettings()
       .then((s) => setUserSettings({ daily_goal_reviews: s.daily_goal_reviews }))
       .catch(() => setUserSettings(null));
-  }, [tab]);
+  }, [onStudyPath]);
 
-  // When switching to examples from Leeches with a prefill query, run search once
+  // When navigating to Search from Leeches with a prefill query, run search once
   useEffect(() => {
-    if (tab !== "examples" || !leechesSearchQueryRef.current) return;
+    if (!onSearchPath || !leechesSearchQueryRef.current) return;
     onSearchExamples();
     leechesSearchQueryRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+  }, [onSearchPath, location.key]);
 
   const handleLoadDeckCards = useCallback(
     async (deckId: string) => {
@@ -246,114 +253,127 @@ function TabbedApp() {
       {error ? <div className="alert" role="alert">{error}</div> : null}
 
       <nav className="tabs" aria-label="Primary navigation">
-        {(
-          [
-            ["study", "Study"],
-            ["import", "Decks"],
-            ["examples", "Search"],
-            ["metrics", "Metrics"],
-            ["leeches", "Leeches"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            className={tab === key ? `tab tab-${key} tabActive` : `tab tab-${key}`}
-            onClick={() => setTab(key)}
-            aria-current={tab === key ? "page" : undefined}
-          >
-            {label}
-          </button>
-        ))}
+        {NAV_ITEMS.map(({ to, label, tabKey }) => {
+          const active = isNavActive(location.pathname, to);
+          return (
+            <NavLink
+              key={to}
+              to={to}
+              className={active ? `tab tab-${tabKey} tabActive` : `tab tab-${tabKey}`}
+              aria-current={active ? "page" : undefined}
+              end={to !== PATHS.study}
+            >
+              {label}
+            </NavLink>
+          );
+        })}
       </nav>
 
       <main id="main-content">
-      {tab === "study" ? (
-        <ErrorBoundary key="study" name="Study">
-          <StudyProvider
-            decks={decks}
-            selectedDeckId={selectedDeckId}
-            setSelectedDeckId={setSelectedDeckId}
-            busy={busy}
-            setBusy={setBusy}
-            setError={setError}
-            onRefreshDecks={onRefreshDecks}
-            onLoadDeckCards={onLoadDeckCards}
-            userSettings={userSettings}
-            setUserSettings={setUserSettings}
-            setTab={setTab}
+        <Routes>
+          <Route path="/" element={<Navigate to={PATHS.study} replace />} />
+          <Route
+            path={PATHS.study}
+            element={
+              <ErrorBoundary key="study" name="Study">
+                <StudyProvider
+                  decks={decks}
+                  folders={folders}
+                  selectedDeckId={selectedDeckId}
+                  setSelectedDeckId={setSelectedDeckId}
+                  busy={busy}
+                  setBusy={setBusy}
+                  setError={setError}
+                  onRefreshDecks={onRefreshDecks}
+                  onLoadDeckCards={onLoadDeckCards}
+                  userSettings={userSettings}
+                  setUserSettings={setUserSettings}
+                >
+                  <Outlet />
+                </StudyProvider>
+              </ErrorBoundary>
+            }
           >
-            <StudyView />
-          </StudyProvider>
-        </ErrorBoundary>
-      ) : null}
-
-      {tab === "import" ? (
-        <ErrorBoundary key="import" name="Decks">
-        <ImportTab
-          level={level}
-          setLevel={setLevel}
-          deckName={deckName}
-          setDeckName={setDeckName}
-          importResult={importResult}
-          setImportResult={setImportResult}
-          syncResult={syncResult}
-          setSyncResult={setSyncResult}
-          syncDeckId={syncDeckId}
-          setSyncDeckId={setSyncDeckId}
-          syncLevel={syncLevel}
-          setSyncLevel={setSyncLevel}
-          syncSourceType={syncSourceType}
-          setSyncSourceType={setSyncSourceType}
-          syncFormat={syncFormat}
-          setSyncFormat={setSyncFormat}
-          syncMergeExisting={syncMergeExisting}
-          setSyncMergeExisting={setSyncMergeExisting}
-          onImportGrammar={onImportGrammar}
-          onImportGenericVocab={onImportGenericVocab}
-          onImportKanji={onImportKanji}
-          onSyncImport={onSyncImport}
-        />
-        </ErrorBoundary>
-      ) : null}
-
-      {tab === "examples" ? (
-        <ErrorBoundary key="examples" name="Search">
-        <SearchTab
-          searchExamplesQuery={searchExamplesQuery}
-          setSearchExamplesQuery={setSearchExamplesQuery}
-          searchExamplesResults={searchExamplesResults}
-          setSearchExamplesResults={setSearchExamplesResults}
-          searchExamplesLoading={searchExamplesLoading}
-          setSearchExamplesLoading={setSearchExamplesLoading}
-          searchExamplesError={searchExamplesError}
-          setSearchExamplesError={setSearchExamplesError}
-          selectedExampleCard={selectedExampleCard}
-          setSelectedExampleCard={setSelectedExampleCard}
-          onSearchExamples={onSearchExamples}
-        />
-        </ErrorBoundary>
-      ) : null}
-
-      {tab === "metrics" ? (
-        <ErrorBoundary key="metrics" name="Metrics">
-          <MetricsTab />
-        </ErrorBoundary>
-      ) : null}
-
-      {tab === "leeches" ? (
-        <ErrorBoundary key="leeches" name="Leeches">
-        <LeechesTab
-          onGoToSearch={(query: string) => {
-            leechesSearchQueryRef.current = query;
-            setSearchExamplesQuery(query);
-            setTab("examples");
-            setSelectedExampleCard(null);
-          }}
-        />
-        </ErrorBoundary>
-      ) : null}
+            <Route index element={<StudyView />} />
+            <Route path=":deckId/:mode" element={<StudyView />} />
+          </Route>
+          <Route
+            path={PATHS.decks}
+            element={
+              <ErrorBoundary key="import" name="Decks">
+                <ImportTab
+                  level={level}
+                  setLevel={setLevel}
+                  deckName={deckName}
+                  setDeckName={setDeckName}
+                  importResult={importResult}
+                  setImportResult={setImportResult}
+                  syncResult={syncResult}
+                  setSyncResult={setSyncResult}
+                  syncDeckId={syncDeckId}
+                  setSyncDeckId={setSyncDeckId}
+                  syncLevel={syncLevel}
+                  setSyncLevel={setSyncLevel}
+                  syncSourceType={syncSourceType}
+                  setSyncSourceType={setSyncSourceType}
+                  syncFormat={syncFormat}
+                  setSyncFormat={setSyncFormat}
+                  syncMergeExisting={syncMergeExisting}
+                  setSyncMergeExisting={setSyncMergeExisting}
+                  onImportGrammar={onImportGrammar}
+                  onImportGenericVocab={onImportGenericVocab}
+                  onImportKanji={onImportKanji}
+                  onSyncImport={onSyncImport}
+                />
+              </ErrorBoundary>
+            }
+          />
+          <Route
+            path={PATHS.search}
+            element={
+              <ErrorBoundary key="examples" name="Search">
+                <SearchTab
+                  searchExamplesQuery={searchExamplesQuery}
+                  setSearchExamplesQuery={setSearchExamplesQuery}
+                  searchExamplesResults={searchExamplesResults}
+                  setSearchExamplesResults={setSearchExamplesResults}
+                  searchExamplesLoading={searchExamplesLoading}
+                  setSearchExamplesLoading={setSearchExamplesLoading}
+                  searchExamplesError={searchExamplesError}
+                  setSearchExamplesError={setSearchExamplesError}
+                  selectedExampleCard={selectedExampleCard}
+                  setSelectedExampleCard={setSelectedExampleCard}
+                  onSearchExamples={onSearchExamples}
+                />
+              </ErrorBoundary>
+            }
+          />
+          <Route
+            path={PATHS.metrics}
+            element={
+              <ErrorBoundary key="metrics" name="Metrics">
+                <MetricsTab />
+              </ErrorBoundary>
+            }
+          />
+          <Route
+            path={PATHS.leeches}
+            element={
+              <ErrorBoundary key="leeches" name="Leeches">
+                <LeechesTab
+                  onGoToSearch={(query: string) => {
+                    leechesSearchQueryRef.current = query;
+                    setSearchExamplesQuery(query);
+                    setSelectedExampleCard(null);
+                    navigate(PATHS.search);
+                  }}
+                />
+              </ErrorBoundary>
+            }
+          />
+          <Route path="*" element={<Navigate to={PATHS.study} replace />} />
+        </Routes>
       </main>
     </div>
   );
 }
-

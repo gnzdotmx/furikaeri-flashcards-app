@@ -240,3 +240,37 @@ def test_rate_limit_middleware_path_none_passes_through() -> None:
     response = asyncio.run(rate_limit_middleware(request, call_next))
     call_next.assert_called_once_with(request)
     assert response == call_next.return_value
+
+
+def test_rate_limit_middleware_forgot_password_exhausted_returns_429() -> None:
+    """POST /api/auth/forgot-password uses a stricter limiter."""
+    pytest.importorskip("fastapi")
+    from fastapi import HTTPException
+
+    from app.middleware import rate_limit
+    from app.middleware.rate_limit import rate_limit_middleware
+
+    old_testing = os.environ.pop("TESTING", None)
+    try:
+        limiter = rate_limit.FORGOT_PASSWORD_LIMITER
+        limiter.reset()
+        # Exhaust capacity
+        while limiter.allow("forgot:9.9.9.9", cost=1.0):
+            pass
+
+        request = MagicMock()
+        request.url = MagicMock()
+        request.url.path = "/api/auth/forgot-password"
+        request.method = "POST"
+        request.client = MagicMock()
+        request.client.host = "9.9.9.9"
+        call_next = AsyncMock(return_value=MagicMock())
+
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(rate_limit_middleware(request, call_next))
+        assert exc_info.value.status_code == 429
+        call_next.assert_not_called()
+    finally:
+        rate_limit.FORGOT_PASSWORD_LIMITER.reset()
+        if old_testing is not None:
+            os.environ["TESTING"] = old_testing

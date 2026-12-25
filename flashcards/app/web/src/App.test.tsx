@@ -1,19 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import React from "react";
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import App from "./App";
 import { AuthContext, AuthProvider } from "./context/AuthContext";
 import { LandingView } from "./views/LandingView";
+import { PATHS } from "./routes";
 
-function renderApp() {
+function renderApp(initialEntries: string[] = ["/"]) {
   return render(
-    <AuthProvider>
-      <App />
-    </AuthProvider>
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>
   );
 }
 
-/** Mock auth: authenticated user so App renders the tabbed app (not the landing page). */
+/** Mock auth: authenticated user so App renders the routed app (not the landing page). */
 const mockLogout = vi.fn();
 const mockAuthenticatedValue = {
   user: { id: "1", username: "testuser", email: "test@example.com" },
@@ -26,11 +30,13 @@ const mockAuthenticatedValue = {
   clearAuthError: () => {},
 };
 
-function renderAuthenticatedApp() {
+function renderAuthenticatedApp(initialEntries: string[] = [PATHS.study]) {
   return render(
-    <AuthContext.Provider value={mockAuthenticatedValue}>
-      <App />
-    </AuthContext.Provider>
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthContext.Provider value={mockAuthenticatedValue}>
+        <App />
+      </AuthContext.Provider>
+    </MemoryRouter>
   );
 }
 
@@ -43,7 +49,7 @@ describe("App", () => {
   });
 
   it("when not authenticated shows landing page only (no tabs)", async () => {
-    renderApp();
+    renderApp([PATHS.decks]);
     await waitFor(() => {
       expect(screen.getByText("Furikaeri")).toBeInTheDocument();
     });
@@ -56,15 +62,16 @@ describe("App", () => {
     expect(screen.queryByRole("navigation", { name: /primary/i })).not.toBeInTheDocument();
   });
 
-  it("when authenticated shows tabbed app with Study as default tab", async () => {
+  it("when authenticated shows app with Study as default route", async () => {
     renderAuthenticatedApp();
     await waitFor(() => {
       expect(screen.getByText("Furikaeri")).toBeInTheDocument();
     });
     const nav = screen.getByRole("navigation", { name: /primary/i });
     expect(nav).toBeInTheDocument();
-    const studyButton = within(nav).getByRole("button", { name: /^study$/i });
-    expect(studyButton).toHaveAttribute("aria-current", "page");
+    const studyLink = within(nav).getByRole("link", { name: /^study$/i });
+    expect(studyLink).toHaveAttribute("aria-current", "page");
+    expect(studyLink).toHaveAttribute("href", PATHS.study);
   });
 
   it("renders tab navigation with Study, Decks, Search, Metrics, Leeches when authenticated", async () => {
@@ -73,11 +80,11 @@ describe("App", () => {
       expect(screen.getByRole("navigation", { name: /primary/i })).toBeInTheDocument();
     });
     const nav = screen.getByRole("navigation", { name: /primary/i });
-    expect(within(nav).getByRole("button", { name: /^study$/i })).toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: /^decks$/i })).toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: /^search$/i })).toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: /^metrics$/i })).toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: /^leeches$/i })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /^study$/i })).toHaveAttribute("href", PATHS.study);
+    expect(within(nav).getByRole("link", { name: /^decks$/i })).toHaveAttribute("href", PATHS.decks);
+    expect(within(nav).getByRole("link", { name: /^search$/i })).toHaveAttribute("href", PATHS.search);
+    expect(within(nav).getByRole("link", { name: /^metrics$/i })).toHaveAttribute("href", PATHS.metrics);
+    expect(within(nav).getByRole("link", { name: /^leeches$/i })).toHaveAttribute("href", PATHS.leeches);
     expect(screen.getByRole("button", { name: /account menu/i })).toBeInTheDocument();
   });
 
@@ -133,9 +140,11 @@ describe("App", () => {
       clearAuthError: vi.fn(),
     };
     render(
-      <AuthContext.Provider value={mockAuthValue}>
-        <LandingView />
-      </AuthContext.Provider>
+      <MemoryRouter>
+        <AuthContext.Provider value={mockAuthValue}>
+          <LandingView />
+        </AuthContext.Provider>
+      </MemoryRouter>
     );
     fireEvent.click(screen.getByRole("button", { name: /^register$/i }));
     fireEvent.change(screen.getByLabelText(/^username$/i), { target: { value: "newuser" } });
@@ -153,14 +162,14 @@ describe("App", () => {
     expect(screen.getByLabelText(/^password$/i)).toBeDisabled();
   });
 
-  it("switches tab content when tab button is clicked (authenticated)", async () => {
+  it("switches route content when nav link is clicked (authenticated)", async () => {
     renderAuthenticatedApp();
     const nav = screen.getByRole("navigation", { name: /primary/i });
     await waitFor(() => {
-      expect(within(nav).getByRole("button", { name: /study/i })).toBeInTheDocument();
+      expect(within(nav).getByRole("link", { name: /study/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(within(nav).getByRole("button", { name: /^decks$/i }));
+    fireEvent.click(within(nav).getByRole("link", { name: /^decks$/i }));
     expect(
       await screen.findByText(/Import grammar, vocabulary, and kanji from CSV, or export a deck/i)
     ).toBeInTheDocument();
@@ -174,8 +183,17 @@ describe("App", () => {
     expect(screen.getByText(/Export to CSV/)).toBeInTheDocument();
     expect(screen.getByText(/Reimport \/ Sync/)).toBeInTheDocument();
 
-    fireEvent.click(within(nav).getByRole("button", { name: /metrics/i }));
+    fireEvent.click(within(nav).getByRole("link", { name: /metrics/i }));
     expect(await screen.findByText("Metrics")).toBeInTheDocument();
+  });
+
+  it("loads Decks route directly from URL when authenticated", async () => {
+    renderAuthenticatedApp([PATHS.decks]);
+    expect(
+      await screen.findByText(/Import grammar, vocabulary, and kanji from CSV, or export a deck/i)
+    ).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: /primary/i });
+    expect(within(nav).getByRole("link", { name: /^decks$/i })).toHaveAttribute("aria-current", "page");
   });
 
   it("does not show API online or Refresh in header when authenticated", async () => {

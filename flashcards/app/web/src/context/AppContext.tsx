@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { fetchDecks, fetchHealth, fetchDeckCards } from "../api";
-import type { Deck } from "../api";
+import { fetchDecks, fetchFolders, fetchHealth, fetchDeckCards } from "../api";
+import type { Deck, Folder } from "../api";
 import type { DeckCardsResponse } from "../api";
 import type { HealthResponse } from "../api";
 
-export type TabId = "study" | "import" | "examples" | "metrics" | "leeches";
-
 export type AppContextValue = {
-  tab: TabId;
-  setTab: (tab: TabId) => void;
   decks: Deck[] | null;
   setDecks: (decks: Deck[] | null) => void;
+  folders: Folder[] | null;
+  setFolders: (folders: Folder[] | null) => void;
   selectedDeckId: string;
   setSelectedDeckId: (id: string) => void;
   error: string | null;
@@ -20,6 +18,7 @@ export type AppContextValue = {
   health: HealthResponse | null;
   setHealth: (h: HealthResponse | null) => void;
   onRefreshDecks: () => Promise<void>;
+  onRefreshFolders: () => Promise<void>;
   onLoadDeckCards: (deckId: string) => Promise<DeckCardsResponse>;
 };
 
@@ -34,8 +33,8 @@ export function useApp(): AppContextValue {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [tab, setTab] = useState<TabId>("study");
   const [decks, setDecks] = useState<Deck[] | null>(null);
+  const [folders, setFolders] = useState<Folder[] | null>(null);
   const [selectedDeckId, setSelectedDeckId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +50,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setError(e instanceof Error ? e.message : "Unknown error");
     }
   }, [selectedDeckId]);
+
+  const onRefreshFolders = useCallback(async () => {
+    setError(null);
+    try {
+      const f = await fetchFolders();
+      setFolders(f);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Unknown error");
+    }
+  }, []);
 
   const onLoadDeckCards = useCallback(async (deckId: string): Promise<DeckCardsResponse> => {
     setError(null);
@@ -79,16 +88,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!selectedDeckId && d.length > 0) setSelectedDeckId(d[0].id);
       })
       .catch(() => {});
+    fetchFolders()
+      .then((f) => {
+        if (!cancelled) setFolders(f);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [selectedDeckId]);
 
   const value: AppContextValue = {
-    tab,
-    setTab,
     decks,
     setDecks,
+    folders,
+    setFolders,
     selectedDeckId,
     setSelectedDeckId,
     error,
@@ -98,6 +112,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     health,
     setHealth,
     onRefreshDecks,
+    onRefreshFolders,
     onLoadDeckCards,
   };
 

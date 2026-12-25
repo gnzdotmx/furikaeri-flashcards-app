@@ -1,4 +1,4 @@
-import { authHeaders } from "./core";
+import { apiFetchInit } from "./core";
 
 /** Safe filename for a downloaded CSV (no path separators). */
 function safeCsvFilename(name: string): string {
@@ -25,13 +25,10 @@ function parseFilenameFromContentDisposition(header: string | null): string | nu
 
 /**
  * Download deck CSV in the same header-based format as import (grammar / kanji / vocabulary).
- * Uses Bearer auth so export works when the session is token-only (not cookie-only).
+ * Auth uses the HttpOnly session cookie (credentials: include).
  */
 export async function downloadDeckImportFormatCsv(deckId: string, deckDisplayName?: string): Promise<void> {
-  const res = await fetch(`/api/exports/decks/${encodeURIComponent(deckId)}/cards.csv`, {
-    headers: authHeaders(),
-    credentials: "include",
-  });
+  const res = await fetch(`/api/exports/decks/${encodeURIComponent(deckId)}/cards.csv`, apiFetchInit());
   if (!res.ok) {
     let msg = `export failed: ${res.status}`;
     const ct = res.headers.get("content-type") || "";

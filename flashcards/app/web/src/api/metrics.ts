@@ -1,4 +1,4 @@
-import { authHeaders } from "./core";
+import { apiFetchInit } from "./core";
 import { METRICS_SUMMARY_LIMIT } from "../constants";
 
 export type MetricsResponse = {
@@ -13,9 +13,7 @@ export type MetricsResponse = {
 };
 
 export async function fetchMetrics(): Promise<MetricsResponse> {
-  const res = await fetch(`/api/metrics/summary?limit=${METRICS_SUMMARY_LIMIT}`, {
-    headers: authHeaders(),
-  });
+  const res = await fetch(`/api/metrics/summary?limit=${METRICS_SUMMARY_LIMIT}`, apiFetchInit());
   const ct = res.headers.get("content-type") ?? "";
   let body: Record<string, unknown> | null = null;
   try {

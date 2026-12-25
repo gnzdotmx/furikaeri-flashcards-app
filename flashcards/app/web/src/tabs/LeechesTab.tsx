@@ -6,6 +6,7 @@ import { leechCardSummary } from "../utils";
 import type { Deck } from "../api";
 import type { LeechCard } from "../api";
 import type { DeckLeechesResponse } from "../api";
+import { CardEditModal } from "../components/CardEditModal";
 
 export type LeechesTabProps = {
   onGoToSearch: (query: string) => void;
@@ -17,6 +18,7 @@ export function LeechesTab({ onGoToSearch }: LeechesTabProps) {
   const [leechesData, setLeechesData] = useState<DeckLeechesResponse | null>(null);
   const [leechesLoading, setLeechesLoading] = useState(false);
   const [leechesError, setLeechesError] = useState<string | null>(null);
+  const [editingCard, setEditingCard] = useState<LeechCard | null>(null);
 
   useEffect(() => {
     if (decks && decks.length > 0 && !leechesDeckId) setLeechesDeckId(selectedDeckId || decks[0].id);
@@ -101,6 +103,13 @@ export function LeechesTab({ onGoToSearch }: LeechesTabProps) {
                         <button
                           type="button"
                           className="button buttonSecondary"
+                          onClick={() => setEditingCard(card)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="button buttonSecondary"
                           disabled={busy}
                           onClick={async () => {
                             setError(null);
@@ -133,6 +142,31 @@ export function LeechesTab({ onGoToSearch }: LeechesTabProps) {
       ) : (
         <p className="muted">No decks. Import content first.</p>
       )}
+      {editingCard ? (
+        <CardEditModal
+          card={editingCard}
+          open
+          onClose={() => setEditingCard(null)}
+          onSaved={(updated) => {
+            setLeechesData((prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                leeches: prev.leeches.map((c) =>
+                  c.id === updated.id
+                    ? {
+                        ...c,
+                        front_template: updated.front_template,
+                        back_template: updated.back_template,
+                      }
+                    : c,
+                ),
+              };
+            });
+            setEditingCard(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

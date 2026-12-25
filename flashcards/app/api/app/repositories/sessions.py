@@ -12,14 +12,27 @@ class SessionRepository(BaseRepository):
         mode: str,
         new_limit: int,
         include_listening: bool = True,
+        starred_only: bool = False,
+        learn_state_json: str | None = None,
     ) -> str:
         sid = str(uuid.uuid4())
         self._conn.execute(
             """
-            INSERT INTO study_sessions(id, user_id, deck_id, mode, new_limit, new_shown, include_listening, created_at)
-            VALUES(?, ?, ?, ?, ?, 0, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+            INSERT INTO study_sessions(
+              id, user_id, deck_id, mode, new_limit, new_shown, include_listening, starred_only, learn_state_json, created_at
+            )
+            VALUES(?, ?, ?, ?, ?, 0, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
             """,
-            (sid, user_id, deck_id, mode, int(new_limit), 1 if include_listening else 0),
+            (
+                sid,
+                user_id,
+                deck_id,
+                mode,
+                int(new_limit),
+                1 if include_listening else 0,
+                1 if starred_only else 0,
+                learn_state_json,
+            ),
         )
         return sid
 
@@ -27,7 +40,9 @@ class SessionRepository(BaseRepository):
         row = self._conn.execute(
             """
             SELECT id, user_id, deck_id, mode, new_limit, new_shown, created_at, ended_at,
-                   COALESCE(include_listening, 1) AS include_listening
+                   COALESCE(include_listening, 1) AS include_listening,
+                   COALESCE(starred_only, 0) AS starred_only,
+                   learn_state_json
             FROM study_sessions WHERE id = ?;
             """,
             (session_id,),
@@ -61,4 +76,15 @@ class SessionRepository(BaseRepository):
             "UPDATE study_sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND ended_at IS NULL;",
             (session_id,),
         )
+
+    def set_learn_state(self, *, session_id: str, learn_state_json: str) -> None:
+        """Persist learn/test mode JSON blob (column shared by non-review modes)."""
+        self._conn.execute(
+            "UPDATE study_sessions SET learn_state_json = ? WHERE id = ?;",
+            (learn_state_json, session_id),
+        )
+
+    def set_mode_state(self, *, session_id: str, state_json: str) -> None:
+        """Alias for set_learn_state — mode-specific session JSON."""
+        self.set_learn_state(session_id=session_id, learn_state_json=state_json)
 
