@@ -62,6 +62,7 @@ def import_items_into_deck(
     source_type: str,
     items: list[ImportItem],
     merge_policy: str,
+    owner_user_id: str | None = None,
 ) -> dict:
     """Import items into deck; merge_policy: keep_both | overwrite | merge_examples."""
     deck_name = norm_text(deck_name)
@@ -79,7 +80,11 @@ def import_items_into_deck(
     cards = CardRepository(conn)
     factory = CardFactory()
 
-    deck_id = decks.create_deck(name=deck_name, description=f"Imported {source_type} ({level})")
+    deck_id = decks.create_deck(
+        name=deck_name,
+        description=f"Imported {source_type} ({level})",
+        owner_user_id=owner_user_id,
+    )
 
     created_notes = 0
     created_cards = 0

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   answerCard,
   fetchTtsKana,
@@ -9,13 +10,35 @@ import {
   type NextCardResponse,
   type SessionCard,
   type SessionStartResponse,
+  type LearnProgress,
+  type LearnSummary,
+  type TestProgress,
+  type TestSummary,
 } from "../api";
 import { getTtsTextForCard, type FuriganaMode } from "../StudyCard";
+import type { WriteFeedback } from "../studyCardUtils";
+import type { TestFeedback } from "../components/TestView";
 import { deckLevel } from "../utils";
 import { safeJson } from "../utils";
-import type { Deck } from "../api";
+import type { GravitySpeed } from "../utils/gravityGame";
+import type { MatchPairCount } from "../utils/matchGame";
+import type { Deck, Folder } from "../api";
+import type { ReviewSessionSummary } from "../components/SessionSummary";
+import { isStudyMode, studyPath } from "../routes";
 
 export type SessionGoalType = "none" | "short_session" | "session_goal";
+export type StudyMode = "review" | "learn" | "write" | "test" | "match" | "flashcards" | "gravity";
+
+type RatingKey = "again" | "hard" | "good" | "easy";
+
+function emptyRatingCounts(): Record<RatingKey, number> {
+  return { again: 0, hard: 0, good: 0, easy: 0 };
+}
+
+function asRatingKey(rating: string | undefined | null): RatingKey | null {
+  if (rating === "again" || rating === "hard" || rating === "good" || rating === "easy") return rating;
+  return null;
+}
 
 function getCurrentCard(r: NextCardResponse | null): SessionCard | undefined {
   return r && r.kind !== "done" ? r.card : undefined;
@@ -26,12 +49,16 @@ export type StudyContextValue = {
   studyDecks: Deck[];
   studyLevel: string;
   setStudyLevel: (v: string) => void;
+  studyFolderId: string;
+  setStudyFolderId: (v: string) => void;
+  folders: Folder[];
   selectedDeckId: string;
   setSelectedDeckId: (v: string) => void;
   session: SessionStartResponse | null;
   current: NextCardResponse | null;
   revealed: boolean;
   setRevealed: (v: boolean | ((prev: boolean) => boolean)) => void;
+  updateCurrentCardTemplates: (front_template: string | null | undefined, back_template: string | null | undefined) => void;
   furiganaMode: FuriganaMode;
   setFuriganaMode: (v: FuriganaMode) => void;
   busy: boolean;
@@ -62,16 +89,45 @@ export type StudyContextValue = {
   onFuriganaChange: (mode: FuriganaMode) => void;
   onRevealToggle: () => void;
   onRefreshDecks: () => Promise<void>;
-  setTab: (tab: "study" | "import" | "examples" | "metrics") => void;
   catchUpMode: boolean;
   setCatchUpMode: (v: boolean) => void;
   includeListening: boolean;
   setIncludeListening: (v: boolean) => void;
+  starredOnly: boolean;
+  setStarredOnly: (v: boolean) => void;
+  sessionStarredOnly: boolean;
   studyFromExamples: boolean;
   setStudyFromExamples: (v: boolean) => void;
   studyLabel: string | null;
   setStudyLabel: (v: string | null) => void;
   onStartLabelSession: () => Promise<void>;
+  studyMode: StudyMode;
+  setStudyMode: (v: StudyMode) => void;
+  learnBatchSize: number;
+  setLearnBatchSize: (v: number) => void;
+  learnProgress: LearnProgress | null;
+  learnSummary: LearnSummary | null;
+  reviewSummary: ReviewSessionSummary | null;
+  onLearnAnswer: (know: boolean) => void;
+  writeFeedback: WriteFeedback | null;
+  onWriteAnswer: (typedAnswer: string) => void;
+  onWriteContinue: () => void;
+  testQuestionCount: number;
+  setTestQuestionCount: (v: number) => void;
+  testProgress: TestProgress | null;
+  testSummary: TestSummary | null;
+  testFeedback: TestFeedback | null;
+  onTestAnswer: (selectedOption: number) => void;
+  onTestContinue: () => void;
+  matchActive: boolean;
+  matchPairCount: MatchPairCount;
+  setMatchPairCount: (v: MatchPairCount) => void;
+  flashcardsActive: boolean;
+  flashcardsShuffle: boolean;
+  setFlashcardsShuffle: (v: boolean) => void;
+  gravityActive: boolean;
+  gravitySpeed: GravitySpeed;
+  setGravitySpeed: (v: GravitySpeed) => void;
 };
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -87,6 +143,7 @@ export function useStudy(): StudyContextValue {
 export type StudyProviderProps = {
   children: React.ReactNode;
   decks: Deck[] | null;
+  folders?: Folder[] | null;
   selectedDeckId: string;
   setSelectedDeckId: (v: string) => void;
   busy: boolean;
@@ -96,12 +153,12 @@ export type StudyProviderProps = {
   onLoadDeckCards: (deckId: string) => Promise<unknown>;
   userSettings: { daily_goal_reviews: number | null } | null;
   setUserSettings: React.Dispatch<React.SetStateAction<{ daily_goal_reviews: number | null } | null>>;
-  setTab: (tab: "study" | "import" | "examples" | "metrics") => void;
 };
 
 export function StudyProvider({
   children,
   decks,
+  folders = null,
   selectedDeckId,
   setSelectedDeckId,
   busy,
@@ -111,9 +168,14 @@ export function StudyProvider({
   onLoadDeckCards,
   userSettings,
   setUserSettings,
-  setTab,
 }: StudyProviderProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { deckId: deckIdParam, mode: modeParam } = useParams<{ deckId?: string; mode?: string }>();
   const [studyLevel, setStudyLevel] = useState<string>("All");
+  /** Empty string = all folders; "__none__" = uncategorized only. */
+  const [studyFolderId, setStudyFolderId] = useState<string>("");
+  const folderList: Folder[] = folders ?? [];
   const [session, setSession] = useState<SessionStartResponse | null>(null);
   const [current, setCurrent] = useState<NextCardResponse | null>(null);
   const [revealed, setRevealed] = useState(false);
@@ -127,14 +189,58 @@ export function StudyProvider({
   const [sessionGoalReached, setSessionGoalReached] = useState(false);
   const [catchUpMode, setCatchUpMode] = useState(false);
   const [includeListening, setIncludeListening] = useState(false);
+  const [starredOnly, setStarredOnly] = useState(false);
+  const [sessionStarredOnly, setSessionStarredOnly] = useState(false);
   const [studyFromExamples, setStudyFromExamples] = useState(false);
   const [studyLabel, setStudyLabel] = useState<string | null>(null);
   const [activeLabelFilter, setActiveLabelFilter] = useState<string | null>(null);
+  const [studyMode, setStudyMode] = useState<StudyMode>(() => {
+    if (isStudyMode(modeParam)) return modeParam;
+    if (typeof localStorage === "undefined") return "review";
+    const v = localStorage.getItem("study_mode") ?? undefined;
+    return isStudyMode(v) ? v : "review";
+  });
+  const [learnBatchSize, setLearnBatchSize] = useState(() => {
+    if (typeof localStorage === "undefined") return 10;
+    const n = parseInt(localStorage.getItem("learn_batch_size") ?? "10", 10);
+    return Number.isFinite(n) && [10, 15, 20].includes(n) ? n : 10;
+  });
+  const [testQuestionCount, setTestQuestionCount] = useState(() => {
+    if (typeof localStorage === "undefined") return 20;
+    const n = parseInt(localStorage.getItem("test_question_count") ?? "20", 10);
+    return Number.isFinite(n) && [10, 20, 50].includes(n) ? n : 20;
+  });
+  const [matchPairCount, setMatchPairCount] = useState<MatchPairCount>(() => {
+    if (typeof localStorage === "undefined") return 6;
+    const n = parseInt(localStorage.getItem("match_pair_count") ?? "6", 10);
+    return n === 8 ? 8 : 6;
+  });
+  const [matchActive, setMatchActive] = useState(false);
+  const [flashcardsShuffle, setFlashcardsShuffle] = useState(() => {
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem("flashcards_shuffle") === "true";
+  });
+  const [flashcardsActive, setFlashcardsActive] = useState(false);
+  const [gravitySpeed, setGravitySpeed] = useState<GravitySpeed>(() => {
+    if (typeof localStorage === "undefined") return "normal";
+    const v = localStorage.getItem("gravity_speed");
+    return v === "slow" || v === "fast" || v === "normal" ? v : "normal";
+  });
+  const [gravityActive, setGravityActive] = useState(false);
+  const [learnProgress, setLearnProgress] = useState<LearnProgress | null>(null);
+  const [learnSummary, setLearnSummary] = useState<LearnSummary | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSessionSummary | null>(null);
+  const [writeFeedback, setWriteFeedback] = useState<WriteFeedback | null>(null);
+  const [testProgress, setTestProgress] = useState<TestProgress | null>(null);
+  const [testSummary, setTestSummary] = useState<TestSummary | null>(null);
+  const [testFeedback, setTestFeedback] = useState<TestFeedback | null>(null);
   const [autoPlayListening, setAutoPlayListening] = useState(() =>
     typeof localStorage !== "undefined" && localStorage.getItem("vocab_listening_autoplay") === "true"
   );
   const lastTtsRef = useRef<{ cardId: string; text: string; kana: string } | null>(null);
   const sessionStartMsRef = useRef<number>(0);
+  const ratingCountsRef = useRef(emptyRatingCounts());
+  const sessionReviewsDoneRef = useRef(0);
 
   const currentCardId = getCurrentCard(current)?.id;
 
@@ -161,17 +267,60 @@ export function StudyProvider({
 
   const studyDecks = (() => {
     if (!decks) return [];
-    if (studyLevel === "All") return decks;
-    return decks.filter((d) => deckLevel(d) === studyLevel);
+    let list = decks;
+    if (studyLevel !== "All") {
+      list = list.filter((d) => deckLevel(d) === studyLevel);
+    }
+    if (studyFolderId === "__none__") {
+      list = list.filter((d) => !d.folder_id);
+    } else if (studyFolderId) {
+      list = list.filter((d) => d.folder_id === studyFolderId);
+    }
+    return list;
   })();
+
+  // Deep link / back-forward: apply deck/mode from the URL when the URL changes.
+  // Depend only on params (not local state) so we never fight state→URL updates
+  // (that fight caused history.replaceState rate-limit crashes when switching modes).
+  useEffect(() => {
+    if (deckIdParam && deckIdParam !== selectedDeckId) {
+      setSelectedDeckId(deckIdParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follow URL only
+  }, [deckIdParam, setSelectedDeckId]);
+
+  useEffect(() => {
+    if (isStudyMode(modeParam) && modeParam !== studyMode) {
+      setStudyMode(modeParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follow URL only
+  }, [modeParam]);
+
+  // Keep URL in sync with selected deck + study mode for shareable links
+  useEffect(() => {
+    if (!selectedDeckId) return;
+    const target = studyPath(selectedDeckId, studyMode);
+    if (location.pathname !== target) {
+      navigate(target, { replace: true });
+    }
+  }, [selectedDeckId, studyMode, location.pathname, navigate]);
 
   useEffect(() => {
     if (!decks) return;
-    const filtered = studyLevel === "All" ? decks : decks.filter((d) => deckLevel(d) === studyLevel);
+    let filtered = studyLevel === "All" ? decks : decks.filter((d) => deckLevel(d) === studyLevel);
+    if (studyFolderId === "__none__") {
+      filtered = filtered.filter((d) => !d.folder_id);
+    } else if (studyFolderId) {
+      filtered = filtered.filter((d) => d.folder_id === studyFolderId);
+    }
     if (!filtered.length) return;
     if (selectedDeckId && filtered.some((d) => d.id === selectedDeckId)) return;
+    if (deckIdParam && filtered.some((d) => d.id === deckIdParam)) {
+      setSelectedDeckId(deckIdParam);
+      return;
+    }
     setSelectedDeckId(filtered[0].id);
-  }, [studyLevel, decks, selectedDeckId, setSelectedDeckId]);
+  }, [studyLevel, studyFolderId, decks, selectedDeckId, setSelectedDeckId, deckIdParam]);
 
   useEffect(() => {
     if (typeof localStorage === "undefined") return;
@@ -180,6 +329,16 @@ export function StudyProvider({
     localStorage.setItem("session_goal_short_minutes", String(sessionGoalShortMinutes));
     localStorage.setItem("session_goal_reviews", String(sessionGoalReviews));
   }, [sessionGoalType, sessionGoalShortCards, sessionGoalShortMinutes, sessionGoalReviews]);
+
+  useEffect(() => {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem("study_mode", studyMode);
+    localStorage.setItem("learn_batch_size", String(learnBatchSize));
+    localStorage.setItem("test_question_count", String(testQuestionCount));
+    localStorage.setItem("match_pair_count", String(matchPairCount));
+    localStorage.setItem("flashcards_shuffle", flashcardsShuffle ? "true" : "false");
+    localStorage.setItem("gravity_speed", gravitySpeed);
+  }, [studyMode, learnBatchSize, testQuestionCount, matchPairCount, flashcardsShuffle, gravitySpeed]);
 
   useEffect(() => {
     setRevealed(false);
@@ -266,14 +425,109 @@ export function StudyProvider({
     setCurrent(null);
     setRevealed(false);
     setSessionReviewsDone(0);
+    sessionReviewsDoneRef.current = 0;
     setSessionGoalReached(false);
     setActiveLabelFilter(null);
+    setSessionStarredOnly(false);
+    setLearnProgress(null);
+    setLearnSummary(null);
+    setReviewSummary(null);
+    ratingCountsRef.current = emptyRatingCounts();
+    setWriteFeedback(null);
+    setTestProgress(null);
+    setTestSummary(null);
+    setTestFeedback(null);
+
+    // Match / Flashcards / Gravity are client-only — no study session / SRS.
+    if (studyMode === "match") {
+      setFlashcardsActive(false);
+      setGravityActive(false);
+      setMatchActive(true);
+      return;
+    }
+    if (studyMode === "flashcards") {
+      setMatchActive(false);
+      setGravityActive(false);
+      setFlashcardsActive(true);
+      return;
+    }
+    if (studyMode === "gravity") {
+      setMatchActive(false);
+      setFlashcardsActive(false);
+      setGravityActive(true);
+      return;
+    }
+    setMatchActive(false);
+    setFlashcardsActive(false);
+    setGravityActive(false);
+
     setBusy(true);
     try {
-      const s = await startSession(selectedDeckId, { catch_up: catchUpMode, include_listening: includeListening });
+      const isLearn = studyMode === "learn";
+      const isTest = studyMode === "test";
+      const s = await startSession(selectedDeckId, {
+        catch_up: catchUpMode,
+        include_listening: includeListening,
+        starred_only: starredOnly,
+        ...(isLearn ? { mode: "learn" as const, batch_size: learnBatchSize } : {}),
+        ...(isTest ? { mode: "test" as const, question_count: testQuestionCount } : {}),
+      });
       setSession(s);
+      setSessionStarredOnly(starredOnly);
       sessionStartMsRef.current = Date.now();
+      if (isLearn && s.batch_total != null) {
+        setLearnProgress({
+          mastered_count: s.mastered_count ?? 0,
+          batch_total: s.batch_total,
+          retries: 0,
+          answers: 0,
+        });
+      }
+      if (isTest && s.question_count != null) {
+        setTestProgress({
+          answered: 0,
+          total: s.question_count,
+          correct_count: 0,
+          current_index: 0,
+        });
+      }
       const nxt = await nextCard(s.session_id);
+      if (nxt.kind === "learn") {
+        setLearnProgress(nxt.learn_progress);
+      }
+      if (nxt.kind === "test") {
+        setTestProgress(nxt.test_progress);
+      }
+      if (nxt.kind === "done" && nxt.learn_summary) {
+        setLearnSummary({
+          ...nxt.learn_summary,
+          duration_ms: Date.now() - sessionStartMsRef.current,
+        });
+      }
+      if (nxt.kind === "done" && nxt.test_summary) {
+        setTestSummary({
+          ...nxt.test_summary,
+          duration_ms: Date.now() - sessionStartMsRef.current,
+        });
+      }
+      if (
+        nxt.kind === "done" &&
+        !nxt.learn_summary &&
+        !nxt.test_summary &&
+        (studyMode === "review" || studyMode === "write")
+      ) {
+        setReviewSummary({
+          mode: studyMode,
+          cards_reviewed: 0,
+          again: 0,
+          hard: 0,
+          good: 0,
+          easy: 0,
+          duration_ms: Date.now() - sessionStartMsRef.current,
+          streak_days: s.streak_days ?? null,
+          reviews_toward_daily_goal: 0,
+        });
+      }
       setCurrent(nxt);
       setRevealed(false);
     } catch (e: unknown) {
@@ -281,7 +535,7 @@ export function StudyProvider({
     } finally {
       setBusy(false);
     }
-  }, [selectedDeckId, catchUpMode, includeListening, setBusy, setError]);
+  }, [selectedDeckId, catchUpMode, includeListening, starredOnly, studyMode, learnBatchSize, testQuestionCount, setBusy, setError]);
 
   const onStartLabelSession = useCallback(async () => {
     if (!selectedDeckId) return;
@@ -292,11 +546,22 @@ export function StudyProvider({
     setCurrent(null);
     setRevealed(false);
     setSessionReviewsDone(0);
+    sessionReviewsDoneRef.current = 0;
     setSessionGoalReached(false);
+    setReviewSummary(null);
+    ratingCountsRef.current = emptyRatingCounts();
+    setMatchActive(false);
+    setFlashcardsActive(false);
+    setGravityActive(false);
     setBusy(true);
     try {
-      const s = await startSession(selectedDeckId, { catch_up: catchUpMode, include_listening: includeListening });
+      const s = await startSession(selectedDeckId, {
+        catch_up: catchUpMode,
+        include_listening: includeListening,
+        starred_only: starredOnly,
+      });
       setSession(s);
+      setSessionStarredOnly(starredOnly);
       sessionStartMsRef.current = Date.now();
       setActiveLabelFilter(label);
       const nxt = await nextCard(s.session_id, { label });
@@ -307,14 +572,244 @@ export function StudyProvider({
     } finally {
       setBusy(false);
     }
-  }, [selectedDeckId, catchUpMode, includeListening, setBusy, setError, studyLabel]);
+  }, [selectedDeckId, catchUpMode, includeListening, starredOnly, setBusy, setError, studyLabel]);
 
   const onEndSession = useCallback(() => {
     setSession(null);
     setCurrent(null);
     setRevealed(false);
     setSessionGoalReached(false);
+    setSessionStarredOnly(false);
+    setLearnProgress(null);
+    setLearnSummary(null);
+    setReviewSummary(null);
+    ratingCountsRef.current = emptyRatingCounts();
+    sessionReviewsDoneRef.current = 0;
+    setWriteFeedback(null);
+    setTestProgress(null);
+    setTestSummary(null);
+    setTestFeedback(null);
+    setMatchActive(false);
+    setFlashcardsActive(false);
+    setGravityActive(false);
   }, []);
+
+  const buildReviewSummary = useCallback(
+    (mode: "review" | "write"): ReviewSessionSummary => {
+      const counts = ratingCountsRef.current;
+      return {
+        mode,
+        cards_reviewed: sessionReviewsDoneRef.current,
+        again: counts.again,
+        hard: counts.hard,
+        good: counts.good,
+        easy: counts.easy,
+        duration_ms: Date.now() - sessionStartMsRef.current,
+        streak_days: session?.streak_days ?? null,
+        reviews_toward_daily_goal: sessionReviewsDoneRef.current,
+      };
+    },
+    [session?.streak_days],
+  );
+
+  const recordRating = useCallback((rating: string | undefined | null) => {
+    const key = asRatingKey(rating);
+    if (!key) return;
+    ratingCountsRef.current = {
+      ...ratingCountsRef.current,
+      [key]: ratingCountsRef.current[key] + 1,
+    };
+  }, []);
+
+  const onLearnAnswer = useCallback(
+    async (know: boolean) => {
+      const cardId = getCurrentCard(current)?.id;
+      if (!session || !cardId) return;
+      setBusy(true);
+      setError(null);
+      setAnswerSavedFlash(false);
+      try {
+        const rating = know ? "good" : "again";
+        const res = await answerCard(session.session_id, cardId, rating, Date.now() - cardStartMs, hintsUsed, {
+          know,
+        });
+        setAnswerSavedTotal(typeof res.answer_submitted_total === "number" ? res.answer_submitted_total : null);
+        setAnswerSavedFlash(true);
+        setTimeout(() => setAnswerSavedFlash(false), 2000);
+        if (res.learn_progress) {
+          setLearnProgress(res.learn_progress);
+        }
+        if (res.session_complete && res.learn_summary) {
+          setLearnSummary({
+            ...res.learn_summary,
+            duration_ms: Date.now() - sessionStartMsRef.current,
+          });
+          setCurrent({ kind: "done", learn_summary: res.learn_summary });
+          setRevealed(false);
+          return;
+        }
+        const nxt = await nextCard(session.session_id);
+        if (nxt.kind === "learn") {
+          setLearnProgress(nxt.learn_progress);
+        }
+        if (nxt.kind === "done" && nxt.learn_summary) {
+          setLearnSummary({
+            ...nxt.learn_summary,
+            duration_ms: Date.now() - sessionStartMsRef.current,
+          });
+        }
+        setCurrent(nxt);
+        setRevealed(false);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Unknown error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session, current, cardStartMs, hintsUsed, setBusy, setError],
+  );
+
+  const bumpSessionGoals = useCallback(() => {
+    const nextDone = sessionReviewsDoneRef.current + 1;
+    sessionReviewsDoneRef.current = nextDone;
+    setSessionReviewsDone(nextDone);
+    const elapsedMs = Date.now() - sessionStartMsRef.current;
+    const shortTimeReached =
+      sessionGoalType === "short_session" &&
+      sessionGoalShortMinutes > 0 &&
+      elapsedMs >= sessionGoalShortMinutes * 60 * 1000;
+    const shortCardsReached = sessionGoalType === "short_session" && nextDone >= sessionGoalShortCards;
+    const goalReviewsReached = sessionGoalType === "session_goal" && nextDone >= sessionGoalReviews;
+    if (!sessionGoalReached && (shortTimeReached || shortCardsReached || goalReviewsReached)) {
+      setSessionGoalReached(true);
+    }
+  }, [
+    sessionGoalType,
+    sessionGoalShortMinutes,
+    sessionGoalShortCards,
+    sessionGoalReviews,
+    sessionGoalReached,
+  ]);
+
+  const onWriteAnswer = useCallback(
+    async (typedAnswer: string) => {
+      const cardId = getCurrentCard(current)?.id;
+      if (!session || !cardId) return;
+      const typed = typedAnswer.trim();
+      if (!typed) return;
+      setBusy(true);
+      setError(null);
+      setAnswerSavedFlash(false);
+      try {
+        const res = await answerCard(session.session_id, cardId, "again", Date.now() - cardStartMs, hintsUsed, {
+          typed_answer: typed,
+        });
+        setAnswerSavedTotal(typeof res.answer_submitted_total === "number" ? res.answer_submitted_total : null);
+        setAnswerSavedFlash(true);
+        setTimeout(() => setAnswerSavedFlash(false), 2000);
+        recordRating(res.rating);
+        bumpSessionGoals();
+        setWriteFeedback({
+          match: res.match ?? "wrong",
+          expected_answer: res.expected_answer ?? "",
+          rating: res.rating,
+        });
+        setRevealed(true);
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Unknown error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session, current, cardStartMs, hintsUsed, bumpSessionGoals, recordRating, setBusy, setError],
+  );
+
+  const onWriteContinue = useCallback(async () => {
+    if (!session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const label = activeLabelFilter && activeLabelFilter.trim() ? activeLabelFilter : null;
+      const nxt = await nextCard(session.session_id, label ? { label } : undefined);
+      setWriteFeedback(null);
+      if (nxt.kind === "done") {
+        setReviewSummary(buildReviewSummary("write"));
+      }
+      setCurrent(nxt);
+      setRevealed(false);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Unknown error");
+    } finally {
+      setBusy(false);
+    }
+  }, [session, activeLabelFilter, buildReviewSummary, setBusy, setError]);
+
+  const onTestAnswer = useCallback(
+    async (selectedOption: number) => {
+      const cardId = getCurrentCard(current)?.id;
+      if (!session || !cardId) return;
+      setBusy(true);
+      setError(null);
+      setAnswerSavedFlash(false);
+      try {
+        const res = await answerCard(session.session_id, cardId, "again", Date.now() - cardStartMs, hintsUsed, {
+          selected_option: selectedOption,
+        });
+        setAnswerSavedTotal(typeof res.answer_submitted_total === "number" ? res.answer_submitted_total : null);
+        setAnswerSavedFlash(true);
+        setTimeout(() => setAnswerSavedFlash(false), 2000);
+        if (res.test_progress) {
+          setTestProgress(res.test_progress);
+        }
+        setTestFeedback({
+          correct: Boolean(res.correct),
+          correct_index: typeof res.correct_index === "number" ? res.correct_index : 0,
+          selected_option: selectedOption,
+          choices: Array.isArray(res.choices) ? res.choices.map(String) : [],
+        });
+        if (res.session_complete && res.test_summary) {
+          setTestSummary({
+            ...res.test_summary,
+            duration_ms: Date.now() - sessionStartMsRef.current,
+          });
+        }
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Unknown error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session, current, cardStartMs, hintsUsed, setBusy, setError],
+  );
+
+  const onTestContinue = useCallback(async () => {
+    if (!session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (testSummary) {
+        setTestFeedback(null);
+        setCurrent({ kind: "done", test_summary: testSummary });
+        return;
+      }
+      const nxt = await nextCard(session.session_id);
+      setTestFeedback(null);
+      if (nxt.kind === "test") {
+        setTestProgress(nxt.test_progress);
+      }
+      if (nxt.kind === "done" && nxt.test_summary) {
+        setTestSummary({
+          ...nxt.test_summary,
+          duration_ms: Date.now() - sessionStartMsRef.current,
+        });
+      }
+      setCurrent(nxt);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Unknown error");
+    } finally {
+      setBusy(false);
+    }
+  }, [session, testSummary, setBusy, setError]);
 
   const onRate = useCallback(
     async (rating: "again" | "hard" | "good" | "easy") => {
@@ -328,20 +823,13 @@ export function StudyProvider({
         setAnswerSavedTotal(typeof res.answer_submitted_total === "number" ? res.answer_submitted_total : null);
         setAnswerSavedFlash(true);
         setTimeout(() => setAnswerSavedFlash(false), 2000);
-        const nextDone = sessionReviewsDone + 1;
-        setSessionReviewsDone(nextDone);
-        const elapsedMs = Date.now() - sessionStartMsRef.current;
-        const shortTimeReached =
-          sessionGoalType === "short_session" &&
-          sessionGoalShortMinutes > 0 &&
-          elapsedMs >= sessionGoalShortMinutes * 60 * 1000;
-        const shortCardsReached = sessionGoalType === "short_session" && nextDone >= sessionGoalShortCards;
-        const goalReviewsReached = sessionGoalType === "session_goal" && nextDone >= sessionGoalReviews;
-        if (!sessionGoalReached && (shortTimeReached || shortCardsReached || goalReviewsReached)) {
-          setSessionGoalReached(true);
-        }
+        recordRating(rating);
+        bumpSessionGoals();
         const label = activeLabelFilter && activeLabelFilter.trim() ? activeLabelFilter : null;
         const nxt = await nextCard(session.session_id, label ? { label } : undefined);
+        if (nxt.kind === "done") {
+          setReviewSummary(buildReviewSummary("review"));
+        }
         setCurrent(nxt);
         setRevealed(false);
       } catch (e: unknown) {
@@ -350,21 +838,7 @@ export function StudyProvider({
         setBusy(false);
       }
     },
-    [
-      session,
-      current,
-      cardStartMs,
-      hintsUsed,
-      sessionReviewsDone,
-      sessionGoalType,
-      sessionGoalShortMinutes,
-      sessionGoalShortCards,
-      sessionGoalReviews,
-      sessionGoalReached,
-      setBusy,
-      setError,
-      activeLabelFilter,
-    ]
+    [session, current, cardStartMs, hintsUsed, bumpSessionGoals, recordRating, buildReviewSummary, setBusy, setError, activeLabelFilter]
   );
 
   const onPlayAudio = useCallback(() => {
@@ -409,9 +883,23 @@ export function StudyProvider({
       const el = document.activeElement;
       const isTyping = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
       if (isTyping) return;
+      if (studyMode === "write") {
+        return;
+      }
+      if (studyMode === "test" || session?.mode === "test") {
+        return;
+      }
+      if (studyMode === "match" || matchActive || studyMode === "flashcards" || flashcardsActive || studyMode === "gravity" || gravityActive) {
+        return;
+      }
       if (e.key === " " || e.key === "Spacebar") {
         e.preventDefault();
         setRevealed((v) => !v);
+        return;
+      }
+      if (session?.mode === "learn") {
+        if (e.key === "1") void onLearnAnswer(false);
+        if (e.key === "3") void onLearnAnswer(true);
         return;
       }
       if (e.key === "1") void onRate("again");
@@ -421,7 +909,7 @@ export function StudyProvider({
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [session, current, cardStartMs, hintsUsed, onRate]);
+  }, [session, current, cardStartMs, hintsUsed, onRate, onLearnAnswer, studyMode, matchActive, flashcardsActive, gravityActive]);
 
   const handleLoadDeckCards = useCallback(
     async (deckId: string): Promise<void> => {
@@ -435,17 +923,38 @@ export function StudyProvider({
     [onLoadDeckCards, setError]
   );
 
+  const updateCurrentCardTemplates = useCallback(
+    (front_template: string | null | undefined, back_template: string | null | undefined) => {
+      setCurrent((prev) => {
+        if (!prev || prev.kind === "done" || !prev.card) return prev;
+        return {
+          ...prev,
+          card: {
+            ...prev.card,
+            ...(front_template !== undefined ? { front_template } : {}),
+            ...(back_template !== undefined ? { back_template } : {}),
+          },
+        };
+      });
+    },
+    []
+  );
+
   const value: StudyContextValue = {
     decks,
     studyDecks,
     studyLevel,
     setStudyLevel,
+    studyFolderId,
+    setStudyFolderId,
+    folders: folderList,
     selectedDeckId,
     setSelectedDeckId,
     session,
     current,
     revealed,
     setRevealed,
+    updateCurrentCardTemplates,
     furiganaMode,
     setFuriganaMode,
     busy,
@@ -476,16 +985,45 @@ export function StudyProvider({
     onFuriganaChange,
     onRevealToggle,
     onRefreshDecks,
-    setTab,
     catchUpMode,
     setCatchUpMode,
     includeListening,
     setIncludeListening,
+    starredOnly,
+    setStarredOnly,
+    sessionStarredOnly,
     studyFromExamples,
     setStudyFromExamples,
     studyLabel,
     setStudyLabel,
     onStartLabelSession,
+    studyMode,
+    setStudyMode,
+    learnBatchSize,
+    setLearnBatchSize,
+    learnProgress,
+    learnSummary,
+    reviewSummary,
+    onLearnAnswer,
+    writeFeedback,
+    onWriteAnswer,
+    onWriteContinue,
+    testQuestionCount,
+    setTestQuestionCount,
+    testProgress,
+    testSummary,
+    testFeedback,
+    onTestAnswer,
+    onTestContinue,
+    matchActive,
+    matchPairCount,
+    setMatchPairCount,
+    flashcardsActive,
+    flashcardsShuffle,
+    setFlashcardsShuffle,
+    gravityActive,
+    gravitySpeed,
+    setGravitySpeed,
   };
 
   return <StudyContext.Provider value={value}>{children}</StudyContext.Provider>;

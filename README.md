@@ -8,8 +8,8 @@ A JLPT flashcard web app for the community. Import grammar, kanji, and vocabular
 
 ## Features
 
-- **Study** — Start sessions per deck; see due, new, and learning cards. Rate with Again / Hard / Good / Easy. You can also **study by label**: choose a label (e.g. from your CSV) and run a label-only session. Add a per-card **My note** (mnemonics, reminders) on the back of a card. Optional session goals (e.g. “N reviews” or “M minutes”), daily goal and streak, catch-up mode (no new cards), and option to exclude listening cards when you can’t use sound.
-- **Decks** — Create decks by importing Grammar, Kanji, or Vocabulary from header-based CSVs (one format per type; see [CSV formats](#csv-import-formats-very-important)). **Export** a deck as CSV, **delete** a deck, or **reimport / sync** an updated CSV (see [How to use](#how-to-use-the-app)). Card counts and deck list are on the same screen.
+- **Study** — Pick a mode: **Review** (spaced repetition with Again / Hard / Good / Easy), **Learn**, **Write**, **Test**, **Match**, **Flashcards**, or **Gravity**. Start sessions per deck; see due, new, and learning cards. You can also **study by label**: choose a label (e.g. from your CSV) and run a label-only session. Star cards, add a per-card **My note** (mnemonics, reminders), or **Edit card** on the back. Optional session goals (e.g. “N reviews” or “M minutes”), daily goal and streak, catch-up mode (no new cards), starred-only sessions, and option to exclude listening cards when you can’t use sound.
+- **Decks** — Create decks by importing Grammar, Kanji, or Vocabulary from header-based CSVs (one format per type; see [CSV formats](#csv-import-formats-very-important)). Organize decks into **folders**, **export** a deck as CSV, **delete** a deck, or **reimport / sync** an updated CSV (see [How to use](#how-to-use-the-app)). Card counts and deck list are on the same screen.
 - **Search** — Full-text search across cards; open results to see grammar and examples.
 - **Metrics** — Retention proxy, streak, daily goal, rating distribution (Again/Hard/Good/Easy), and average time per card.
 - **Leeches** — View and manage cards you keep forgetting; see [Leeches](#leeches) below.
@@ -45,19 +45,22 @@ make stop
 
 1. **Start the app** — Run `make run` and open [http://localhost:8000](http://localhost:8000).
 
-2. **Sign up or log in** — On the landing page, register or sign in. Once you’re in the app, open the **Account** menu in the header (your username) to see who’s logged in or to **Log out**. You need an account to import and study.
+2. **Sign up or log in** — On the landing page, register or sign in. Use **Forgot password?** if you need a reset link (email via SMTP when configured; otherwise the reset link appears in the server logs). Once you’re in the app, open the **Account** menu in the header (your username) to see who’s logged in or to **Log out**. You need an account to import and study. Decks are **private to the user who created them** (via import). Other users on the same instance cannot see, delete, export, or sync your private decks. You can **publish** a deck to the **Public library** on the Decks tab so others can **copy** it into their own library (copies do not share study progress). Legacy decks with no owner remain shared with all authenticated users.
 
 3. **Import and manage decks (Decks tab)**
    - Choose a **Level** (e.g. N5, N3, or **Custom** for non-JLPT decks). Optionally set a **Deck name**; if you leave it blank, a default name (e.g. "N3 Grammar") is used.
    - Choose the **Grammar / Vocabulary / Kanji** import source, then use a CSV that matches the header shown under that source (see [CSV formats](#csv-import-formats-very-important)). Click **Choose file**, pick your CSV, then **Import**.
    - A new deck is created. To update an existing deck, open **Reimport / Sync**: pick the deck, level, and CSV format, then upload an updated file. Sync modes: **Skip (only add new)**, **Merge examples into existing**, and **Replace existing from CSV (fields)** (overwrite mapped fields such as examples, notes, labels, and meanings from the CSV).
    - **Export to CSV** downloads the deck in the same column layout as import (including merged deck notes and your **My note** text when you export). **Delete deck** removes a deck entirely.
+   - **Public library** — Browse decks others have published. **Copy to my library** creates your own private fork (cards/notes only; no SRS state). Use **Publish / unpublish** to share one of your decks or make it private again.
 
 4. **Study tab**
-   - Select a **deck** from the dropdown.
+   - Select a **deck** from the dropdown. Optionally filter by **folder**.
+   - Choose a **study mode**: Review, Learn, Write, Test, Match, Flashcards, or Gravity.
    - **Deck session:** Click **Start** to study all cards in the deck (or use session options for goals). You’ll see due, new, and learning cards.
    - **Label session:** To study only cards with a specific label, choose a **Label** from the dropdown (labels come from your imported data) and click **Start label session**. Only cards with that label will appear until the session ends.
-   - For each card: read the front, reveal the back, then rate **Again** / **Hard** / **Good** / **Easy**. The scheduler will show the card again based on your rating. You can add a personal **My note** on the back (separate from the deck’s CSV **Deck note**).
+   - **Starred only:** Star cards during study, then start a starred-only session to review them.
+   - In **Review**, read the front, reveal the back, then rate **Again** / **Hard** / **Good** / **Easy**. The scheduler will show the card again based on your rating. You can add a personal **My note** on the back (separate from the deck’s CSV **Deck note**) or **Edit card**.
 
 5. **Other tabs**
    - **Search** — Full-text search across cards.

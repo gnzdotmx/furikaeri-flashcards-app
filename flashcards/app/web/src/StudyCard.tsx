@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { safeJson } from "./utils";
 import type { StudyCardProps } from "./studyCardUtils";
 
@@ -44,6 +45,26 @@ export function highlight(text: string, target: unknown): React.ReactNode {
   parts.forEach((p, idx) => {
     nodes.push(p);
     if (idx < parts.length - 1) nodes.push(<mark key={`${idx}-${targetStr}`} className="mark">{targetStr}</mark>);
+  });
+  return <>{nodes}</>;
+}
+
+/** Render cloze text, wrapping ____ blanks in a visible span. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function renderCloze(text: string): React.ReactNode {
+  if (!text) return text;
+  const parts = text.split("____");
+  if (parts.length === 1) return text;
+  const nodes: React.ReactNode[] = [];
+  parts.forEach((p, idx) => {
+    nodes.push(p);
+    if (idx < parts.length - 1) {
+      nodes.push(
+        <span key={`cloze-${idx}`} className="clozeBlank" aria-label="blank">
+          ____
+        </span>
+      );
+    }
   });
   return <>{nodes}</>;
 }
@@ -121,20 +142,35 @@ export function StudyCard({
   onAutoPlayChange,
   onRevealToggle,
   onRate,
+  onLearnAnswer,
+  onWriteAnswer,
+  onWriteContinue,
+  writeFeedback = null,
+  studyMode = "review",
   onPlayAudio,
   onFuriganaChange,
   studyFromExamples = false,
   onStudyFromExamplesChange,
   studyNote,
+  onEditCard,
+  starred = false,
+  starBusy = false,
+  onToggleStar,
 }: StudyCardProps) {
-  const card = current.card;
+  const card = current?.card;
   const [noteComposing, setNoteComposing] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
+  const [typedAnswer, setTypedAnswer] = useState("");
+  const [studyTopMoreOpen, setStudyTopMoreOpen] = useState(false);
+  const isNarrowStudy = useMediaQuery("(max-width: 640px)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
+  const spaceHint = isCoarsePointer ? null : <span className="kbdHint"> (Space)</span>;
 
   useEffect(() => {
     setNoteComposing(false);
     setNoteDraft("");
-  }, [card.id]);
+    setTypedAnswer("");
+  }, [card?.id]);
 
   function beginAddNote() {
     setNoteDraft("");
@@ -170,14 +206,28 @@ export function StudyCard({
       /* error shown via studyNote.error */
     }
   }
+
+  if (!card) {
+    return (
+      <div className="studyShell">
+        <p className="muted" role="status">
+          Card data unavailable. End the session and try again.
+        </p>
+      </div>
+    );
+  }
+
   const front = safeJson<Record<string, unknown>>(card.front_template) ?? {};
   const back = safeJson<Record<string, unknown>>(card.back_template) ?? {};
+  const cardType = typeof card.card_type === "string" ? card.card_type : "";
 
-  const isKanji = card.card_type.startsWith("kanji_");
-  const isGrammar = card.card_type.startsWith("grammar_");
-  const isVocab = card.card_type.startsWith("vocab_");
-  const isListeningCard = card.card_type === "vocab_listening";
-
+  const isKanji = cardType.startsWith("kanji_");
+  const isGrammar = cardType.startsWith("grammar_");
+  const isVocab = cardType.startsWith("vocab_");
+  const isListeningCard = cardType === "vocab_listening";
+  const isKanjiUsage = cardType === "kanji_usage";
+  const isGrammarCloze = cardType === "grammar_cloze";
+  const isGrammarStructure = cardType === "grammar_structure_production";
   const target =
     (isKanji ? (front.kanji || back.kanji || front.target || "") : "") ||
     (isGrammar ? (front.expression || back.expression || "") : "") ||
@@ -185,9 +235,12 @@ export function StudyCard({
 
   const grammarExprJp = typeof target === "string" ? target.split("(")[0].trim() : "";
   const exampleFirstLine = front.example ? (String(front.example).split("\n")[0] || "").trim() : "";
-  const isKanjiUsage = card.card_type === "kanji_usage";
+  const clozeSentence: string =
+    isGrammarCloze && front.sentence_cloze != null ? String(front.sentence_cloze).trim() : "";
   const kanjiUsageSentence = (isKanjiUsage && front.sentence_jp && String(front.sentence_jp).trim()) || "";
-  const grammarExpression = (isGrammar && front.expression && String(front.expression).trim()) || "";
+  // Meaning recognition shows expression on front; cloze/structure keep it for the back only.
+  const grammarExpression =
+    (isGrammar && !isGrammarCloze && !isGrammarStructure && front.expression && String(front.expression).trim()) || "";
   // Never show rank or empty: if front.word is digits-only or empty, use back word/reading or front reading
   const frontWordStr = String(front.word ?? "").trim();
   const isFrontWordNumericOrEmpty = isVocab && (/^\d+$/.test(frontWordStr) || frontWordStr === "");
@@ -207,11 +260,17 @@ export function StudyCard({
       : "";
   const vocabFrontExample =
     isVocab && front.example != null && String(front.example).trim() ? String(front.example).trim() : "";
+  const grammarStructureMeaning =
+    isGrammarStructure && (front.meaning != null || back.meaning != null)
+      ? String(front.meaning ?? back.meaning ?? "").trim()
+      : "";
   const frontHasContent =
     (isKanji && !!String(front.kanji || "").trim()) ||
     (isKanjiUsage && !!kanjiUsageSentence) ||
     (isVocab && !!(vocabWord || vocabPromptOrTts || vocabExampleLine || vocabFrontExample)) ||
-    (isGrammar && !!(exampleFirstLine || grammarExpression)) ||
+    (isGrammarCloze && !!clozeSentence) ||
+    (isGrammarStructure && !!(grammarStructureMeaning || String(front.prompt || "").trim())) ||
+    (isGrammar && !isGrammarCloze && !isGrammarStructure && !!(exampleFirstLine || grammarExpression)) ||
     (!isGrammar && !isVocab && (!!String(front.expression || "").trim() || !!String(front.pos || "").trim() || !!String(front.prompt || "").trim() || !!String(front.example || "").trim()));
 
   const ttsText = getTtsTextForCard(card, front, back);
@@ -231,57 +290,80 @@ export function StudyCard({
     <div className="studyShell">
       <div className="studyTop">
         <div className={`pill pill-${current.kind}`}>{current.kind.toUpperCase()}</div>
-        <div className="pill pillType">{card.card_type}</div>
+        <div className="pill pillType">{cardType || "unknown"}</div>
         <div className="spacer" />
-        <label className="label">
-          Furigana
-          <select
-            className="input"
-            aria-label="Furigana mode"
-            value={furiganaMode}
-            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-              const v = e.target.value as FuriganaMode;
-              onFuriganaChange(v);
-            }}
+        {onToggleStar ? (
+          <button
+            type="button"
+            className={`button buttonSecondary studyStarBtn${starred ? " studyStarBtnActive" : ""}`}
+            onClick={() => void onToggleStar()}
+            disabled={starBusy || busy}
+            aria-label={starred ? "Unstar card" : "Star card"}
+            aria-pressed={starred}
+            title={starred ? "Unstar card" : "Star card"}
           >
-            <option value="off">Off</option>
-            <option value="hover">Hover</option>
-            <option value="on">On</option>
-          </select>
-        </label>
-
-        {isVocab && onStudyFromExamplesChange ? (
-          <label className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={studyFromExamples}
-              onChange={(e) => onStudyFromExamplesChange(e.target.checked)}
-              aria-label="Study from examples (front: example sentence; back: word, reading, meaning, examples)"
-            />
-            <span>Study from examples</span>
-          </label>
+            {starred ? "★" : "☆"}
+          </button>
         ) : null}
-
-        {isListeningCard && onAutoPlayChange ? (
-          <label className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={autoPlayListening}
-              onChange={(e) => onAutoPlayChange(e.target.checked)}
-              aria-label="Auto-play listening cards"
-            />
-            <span className="muted" style={{ fontSize: "0.85rem" }}>Auto-play</span>
-          </label>
-        ) : null}
-
         <button
           className={`button ${isListeningCard ? "buttonPrimary" : "buttonSecondary"}`}
           onClick={onPlayAudio}
           aria-label={isListeningCard ? "Listen to word" : "Play audio"}
-          style={isListeningCard ? { minWidth: 100 } : undefined}
         >
           {isListeningCard ? "Listen" : "Play"}
         </button>
+        <details
+          className="studyTopMore"
+          open={isNarrowStudy ? studyTopMoreOpen : true}
+          onToggle={(e) => {
+            if (!isNarrowStudy) return;
+            setStudyTopMoreOpen((e.target as HTMLDetailsElement).open);
+          }}
+        >
+          <summary>Options</summary>
+          <div className="studyTopMorePanel">
+            <label className="label">
+              Furigana
+              <select
+                className="input"
+                aria-label="Furigana mode"
+                value={furiganaMode}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                  const v = e.target.value as FuriganaMode;
+                  onFuriganaChange(v);
+                }}
+              >
+                <option value="off">Off</option>
+                <option value="hover">Hover</option>
+                <option value="on">On</option>
+              </select>
+            </label>
+
+            {isVocab && onStudyFromExamplesChange ? (
+              <label className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={studyFromExamples}
+                  onChange={(e) => onStudyFromExamplesChange(e.target.checked)}
+                  aria-label="Study from examples (front: example sentence; back: word, reading, meaning, examples)"
+                />
+                <span>Study from examples</span>
+              </label>
+            ) : null}
+
+            {isListeningCard && onAutoPlayChange ? (
+              <label className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={autoPlayListening}
+                  onChange={(e) => onAutoPlayChange(e.target.checked)}
+                  aria-label="Auto-play listening cards"
+                />
+                <span className="muted" style={{ fontSize: "0.85rem" }}>Auto-play</span>
+              </label>
+            ) : null}
+          </div>
+        </details>
       </div>
 
       {audioError ? <div className="alert" role="alert">{audioError}</div> : null}
@@ -367,7 +449,27 @@ export function StudyCard({
 
               {!isGrammar && !isVocab && !isKanjiUsage && front.prompt && !isListeningCard ? <div className="muted">{String(front.prompt)}</div> : null}
 
-              {isGrammar ? (
+              {isGrammarCloze ? (
+                <>
+                  {front.prompt ? <div className="muted" style={{ marginBottom: 8 }}>{String(front.prompt)}</div> : null}
+                  {clozeSentence ? (
+                    <div className="exampleBlock">
+                      <div className="jpText">{renderCloze(clozeSentence)}</div>
+                    </div>
+                  ) : (
+                    <div className="muted">(No cloze sentence)</div>
+                  )}
+                </>
+              ) : isGrammarStructure ? (
+                <>
+                  {front.prompt ? <div className="muted" style={{ marginBottom: 8 }}>{String(front.prompt)}</div> : null}
+                  {grammarStructureMeaning ? (
+                    <div className="enStrong">{grammarStructureMeaning}</div>
+                  ) : (
+                    <div className="muted">(No meaning)</div>
+                  )}
+                </>
+              ) : isGrammar ? (
                 exampleFirstLine ? (
                   <div className="exampleBlock">
                     <div className="jpText">{highlight(String(exampleFirstLine), grammarExprJp)}</div>
@@ -391,13 +493,28 @@ export function StudyCard({
         <div className="side">
           <div className="sideTitle">Back</div>
 
-          {!revealed ? <div className="muted">Press Space or &quot;Reveal answer&quot;.</div> : null}
+          {!revealed ? (
+            <div className="muted">
+              {studyMode === "learn"
+                ? "Think of the answer, then use Show answer below."
+                : studyMode === "write"
+                  ? writeFeedback
+                    ? null
+                    : "Type your answer below, then Check."
+                  : isCoarsePointer
+                    ? <>Tap &quot;Reveal answer&quot;.</>
+                    : <>Press Space or &quot;Reveal answer&quot;.</>}
+            </div>
+          ) : null}
 
           {revealed ? (
             <>
-              {isGrammar && (back.expression || front.example) ? (
+              {isGrammar && (back.expression || front.example || clozeSentence) ? (
                 <div className="exampleBlock" style={{ marginBottom: 10 }}>
                   {back.expression ? <div className="jpWord" style={{ marginBottom: 6 }}>{String(back.expression)}</div> : null}
+                  {isGrammarCloze && exampleFirstLine ? (
+                    <div className="jpText" style={{ marginBottom: 6 }}>{highlight(exampleFirstLine, front.blank || grammarExprJp)}</div>
+                  ) : null}
                   {front.example ? (
                     <>
                       <div className="romaji">{String(front.example).split("\n")[1] || ""}</div>
@@ -406,7 +523,11 @@ export function StudyCard({
                   ) : null}
                 </div>
               ) : null}
-              {isGrammar && back.meaning ? <div className="enStrong">{String(back.meaning)}</div> : null}
+              {isGrammar && !isGrammarStructure && back.meaning ? <div className="enStrong">{String(back.meaning)}</div> : null}
+              {isGrammarStructure && back.structure ? (
+                <pre className="mono" style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>{String(back.structure)}</pre>
+              ) : null}
+              {isGrammarStructure && back.meaning ? <div className="muted" style={{ marginTop: 8 }}>{String(back.meaning)}</div> : null}
               {isKanji && back.meaning ? <div className="enStrong">{String(back.meaning)}</div> : null}
               {isVocab ? (
                 <div className="vocabBackBlock">
@@ -442,7 +563,7 @@ export function StudyCard({
                 </div>
               ) : null}
 
-              {back.structure ? <pre className="mono">{String(back.structure)}</pre> : null}
+              {!isGrammarStructure && back.structure ? <pre className="mono">{String(back.structure)}</pre> : null}
 
               {back.notes != null && String(back.notes).trim() !== "" ? (
                 <div className="deckCsvNoteBlock">
@@ -479,39 +600,190 @@ export function StudyCard({
                   </div>
                 ) : null;
               })()}
+
+              {onEditCard ? (
+                <div className="studyCardEditRow">
+                  <button
+                    type="button"
+                    className="button buttonSecondary"
+                    onClick={onEditCard}
+                    disabled={busy}
+                    aria-label="Edit card"
+                  >
+                    Edit card
+                  </button>
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>
       </div>
 
-      <div className="row">
-        <button
-          className="button buttonPrimary"
-          onClick={onRevealToggle}
-          aria-label="Reveal or hide answer"
-          disabled={busy}
-        >
-          {revealed ? "Hide answer (Space)" : "Reveal answer (Space)"}
-        </button>
-        <div className="ratingButtonsGroup" aria-label="Keyboard shortcuts: 1 Again, 2 Hard, 3 Good, 4 Easy">
-          <button className="button buttonAgain" onClick={() => onRate("again")} aria-label="Rate Again (1)" disabled={busy}>
-            Again
-          </button>
-          <button className="button buttonHard" onClick={() => onRate("hard")} aria-label="Rate Hard (2)" disabled={busy}>
-            Hard
-          </button>
-          <button className="button buttonGood" onClick={() => onRate("good")} aria-label="Rate Good (3)" disabled={busy}>
-            Good
-          </button>
-          <button className="button buttonEasy" onClick={() => onRate("easy")} aria-label="Rate Easy (4)" disabled={busy}>
-            Easy
-          </button>
-          <span className="ratingShortcutHint">1</span>
-          <span className="ratingShortcutHint">2</span>
-          <span className="ratingShortcutHint">3</span>
-          <span className="ratingShortcutHint">4</span>
-        </div>
-        <span className="muted">Hints used: {hintsUsed}</span>
+      <div className={`row${studyMode === "learn" || studyMode === "write" || studyMode === "flashcards" ? " learnModeActions" : ""}`}>
+        {studyMode === "write" && onWriteAnswer ? (
+          writeFeedback ? (
+            <>
+              <div
+                className={`writeFeedback writeFeedback-${writeFeedback.match}`}
+                role="status"
+                aria-live="polite"
+              >
+                <div className="writeFeedbackTitle">
+                  {writeFeedback.match === "correct"
+                    ? "Correct"
+                    : writeFeedback.match === "partial"
+                      ? "Close — counted as Hard"
+                      : "Incorrect"}
+                </div>
+                {writeFeedback.expected_answer ? (
+                  <div className="writeFeedbackExpected">
+                    Expected: <span className="enStrong">{writeFeedback.expected_answer}</span>
+                  </div>
+                ) : null}
+              </div>
+              <button
+                className="button buttonPrimary"
+                type="button"
+                onClick={() => onWriteContinue?.()}
+                aria-label="Continue to next card"
+                disabled={busy}
+              >
+                Continue
+              </button>
+            </>
+          ) : (
+            <form
+              className="writeAnswerForm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!typedAnswer.trim() || busy) return;
+                onWriteAnswer(typedAnswer);
+              }}
+            >
+              <label className="label writeAnswerLabel">
+                Your answer
+                <input
+                  className="input writeAnswerInput"
+                  type="text"
+                  value={typedAnswer}
+                  onChange={(e) => setTypedAnswer(e.target.value.slice(0, 500))}
+                  maxLength={500}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  disabled={busy}
+                  aria-label="Typed answer"
+                  placeholder={
+                    cardType.includes("reading")
+                      ? "Type the reading…"
+                      : "Type the meaning…"
+                  }
+                />
+              </label>
+              <button
+                className="button buttonPrimary"
+                type="submit"
+                disabled={busy || !typedAnswer.trim()}
+                aria-label="Check answer"
+              >
+                Check
+              </button>
+            </form>
+          )
+        ) : studyMode === "learn" && onLearnAnswer ? (
+          revealed ? (
+            <>
+              <div className="ratingButtonsGroup learnRatingGroup" aria-label="Keyboard shortcuts: 1 Don't know, 3 Know">
+                <button
+                  className="button buttonAgain"
+                  onClick={() => onLearnAnswer(false)}
+                  aria-label="Don't know (1)"
+                  disabled={busy}
+                >
+                  Don&apos;t know
+                </button>
+                <button
+                  className="button buttonGood"
+                  onClick={() => onLearnAnswer(true)}
+                  aria-label="Know (3)"
+                  disabled={busy}
+                >
+                  Know
+                </button>
+                <span className="ratingShortcutHint">1</span>
+                <span className="ratingShortcutHint">3</span>
+              </div>
+              <button
+                className="button buttonSecondary"
+                onClick={onRevealToggle}
+                aria-label="Hide answer"
+                disabled={busy}
+              >
+                Hide answer
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="button buttonPrimary learnRevealButton"
+                onClick={onRevealToggle}
+                aria-label="Reveal answer"
+                disabled={busy}
+              >
+                Show answer{spaceHint}
+              </button>
+              <p className="learnModeHint muted" role="status">
+                Think of the answer, then reveal and mark Know or Don&apos;t know.
+              </p>
+            </>
+          )
+        ) : studyMode === "flashcards" ? (
+          <>
+            <button
+              className="button buttonPrimary learnRevealButton"
+              onClick={onRevealToggle}
+              aria-label="Reveal or hide answer"
+              disabled={busy}
+            >
+              {revealed ? "Hide answer" : "Reveal answer"}
+              {spaceHint}
+            </button>
+            <p className="learnModeHint muted" role="status">
+              Browse only — no SRS ratings. Use Previous / Next to move through the deck.
+            </p>
+          </>
+        ) : (
+          <>
+            <button
+              className="button buttonPrimary"
+              onClick={onRevealToggle}
+              aria-label="Reveal or hide answer"
+              disabled={busy}
+            >
+              {revealed ? "Hide answer" : "Reveal answer"}
+              {spaceHint}
+            </button>
+            <div className="ratingButtonsGroup" aria-label="Keyboard shortcuts: 1 Again, 2 Hard, 3 Good, 4 Easy">
+              <button className="button buttonAgain" onClick={() => onRate("again")} aria-label="Rate Again (1)" disabled={busy}>
+                Again
+              </button>
+              <button className="button buttonHard" onClick={() => onRate("hard")} aria-label="Rate Hard (2)" disabled={busy}>
+                Hard
+              </button>
+              <button className="button buttonGood" onClick={() => onRate("good")} aria-label="Rate Good (3)" disabled={busy}>
+                Good
+              </button>
+              <button className="button buttonEasy" onClick={() => onRate("easy")} aria-label="Rate Easy (4)" disabled={busy}>
+                Easy
+              </button>
+              <span className="ratingShortcutHint">1</span>
+              <span className="ratingShortcutHint">2</span>
+              <span className="ratingShortcutHint">3</span>
+              <span className="ratingShortcutHint">4</span>
+            </div>
+          </>
+        )}
+        {studyMode !== "flashcards" ? <span className="muted">Hints used: {hintsUsed}</span> : null}
       </div>
       {answerSavedFlash ? (
         <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.9rem", color: "var(--color-success, green)" }} role="status">

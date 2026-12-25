@@ -43,6 +43,12 @@ jobs:
         working-directory: flashcards/app/web
         run: npm ci --silent && npm run lint
 
+      - name: OpenAPI types up to date
+        working-directory: flashcards/app/web
+        run: |
+          OPENAPI_OFFLINE=1 npm run generate:api
+          git diff --exit-code -- src/api/openapi.json src/api/generated.ts
+
   test:
     name: Test
     runs-on: ubuntu-22.04
@@ -89,11 +95,71 @@ jobs:
             flashcards/app/web/web-report.txt
           retention-days: 1
 
+  e2e:
+    name: E2E
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: Write CI .env
+        run: |
+          cat > .env <<EOF
+          APP_ENV=development
+          JWT_SECRET=${{ env.JWT_SECRET }}
+          API_PORT=8000
+          EOF
+
+      - name: Build and start app (Docker Compose)
+        run: docker compose up -d --build --wait
+
+      - name: Set up Node
+        uses: actions/setup-node@v4.0.4
+        with:
+          node-version: "20.18.0"
+          cache: "npm"
+          cache-dependency-path: flashcards/app/web/package-lock.json
+
+      - name: Install web deps and Playwright Chromium
+        working-directory: flashcards/app/web
+        run: |
+          npm ci --silent
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E
+        working-directory: flashcards/app/web
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:8000
+          CI: "true"
+        run: npx playwright test 2>&1 | tee e2e-report.txt
+
+      - name: OpenAPI schema matches running API
+        working-directory: flashcards/app/web
+        env:
+          OPENAPI_URL: http://localhost:8000/openapi.json
+        run: |
+          npm run generate:api
+          git diff --exit-code -- src/api/openapi.json src/api/generated.ts
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4.4.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            flashcards/app/web/playwright-report
+            flashcards/app/web/test-results
+            flashcards/app/web/e2e-report.txt
+          retention-days: 7
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
+
   pr-comment:
     name: PR comment
     runs-on: ubuntu-22.04
-    if: github.event_name == 'pull_request' && always() && (needs.lint.result != 'skipped' || needs.test.result != 'skipped')
-    needs: [lint, test]
+    if: github.event_name == 'pull_request' && always() && (needs.lint.result != 'skipped' || needs.test.result != 'skipped' || needs.e2e.result != 'skipped')
+    needs: [lint, test, e2e]
     permissions:
       contents: read
       pull-requests: write
@@ -110,6 +176,7 @@ jobs:
         run: |
           LINT="${{ needs.lint.result == 'success' && 'Passed' || 'Failed' }}"
           TEST="${{ needs.test.result == 'success' && 'Passed' || 'Failed' }}"
+          E2E="${{ needs.e2e.result == 'success' && 'Passed' || 'Failed' }}"
           API_REPORT=$(cat flashcards/app/api/api-report.txt 2>/dev/null || echo "See Actions run for API output.")
           WEB_REPORT=$(cat flashcards/app/web/web-report.txt 2>/dev/null || echo "See Actions run for Web output.")
           {
@@ -118,6 +185,7 @@ jobs:
             echo "|-----|--------|"
             echo "| Lint | $LINT |"
             echo "| Test | $TEST |"
+            echo "| E2E | $E2E |"
             echo ""
             echo "<details><summary>Coverage / test output</summary>"
             echo ""

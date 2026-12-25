@@ -39,6 +39,14 @@ class NoteRepository(BaseRepository):
         ).fetchone()
         return dict(row) if row else None
 
+    def update_fields_json(self, note_id: str, fields_json: str) -> bool:
+        """Replace note fields_json. Returns True if a row was updated."""
+        cur = self._conn.execute(
+            "UPDATE notes SET fields_json = ? WHERE id = ?;",
+            (fields_json, note_id),
+        )
+        return int(cur.rowcount or 0) > 0
+
     def get_note_by_key(self, *, source_type: str, level: str, key: str) -> dict | None:
         row = self._conn.execute(
             "SELECT id, source_type, level, key, fields_json, source_url, created_at FROM notes WHERE source_type = ? AND level = ? AND key = ?;",

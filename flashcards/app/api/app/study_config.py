@@ -58,6 +58,9 @@ DEFAULT_METRICS_SUMMARY_MAX = 2000
 DEFAULT_IMPORT_MAX_ROWS = 50_000
 DEFAULT_IMPORT_MAX_CELL_CHARS = 20_000
 
+DEFAULT_GRAMMAR_STRUCTURE_PRODUCTION = True
+DEFAULT_GRAMMAR_CLOZE = True
+
 
 def _clamp_int(value: Any, lo: int, hi: int, default: int) -> int:
     try:
@@ -138,6 +141,14 @@ class ImportConfig:
 
 
 @dataclass(frozen=True)
+class CardsConfig:
+    """Which optional card types to generate on import (existing decks unchanged until reimport)."""
+
+    grammar_structure_production: bool = DEFAULT_GRAMMAR_STRUCTURE_PRODUCTION
+    grammar_cloze: bool = DEFAULT_GRAMMAR_CLOZE
+
+
+@dataclass(frozen=True)
 class StudyConfig:
     """All study-related tunables in one place."""
 
@@ -145,6 +156,7 @@ class StudyConfig:
     session: SessionConfig = field(default_factory=SessionConfig)
     limits: LimitsConfig = field(default_factory=LimitsConfig)
     import_: ImportConfig = field(default_factory=ImportConfig)
+    cards: CardsConfig = field(default_factory=CardsConfig)
 
 
 def _load_yaml_if_available() -> dict[str, Any] | None:
@@ -167,6 +179,20 @@ def _load_yaml_if_available() -> dict[str, Any] | None:
         return None
 
 
+def _parse_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        v = value.strip().casefold()
+        if v in ("true", "1", "yes", "on"):
+            return True
+        if v in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
 def _apply_overrides(raw: dict[str, Any] | None) -> StudyConfig:
     if not raw:
         return StudyConfig()
@@ -178,6 +204,7 @@ def _apply_overrides(raw: dict[str, Any] | None) -> StudyConfig:
     sess = sub("session", {})
     lim = sub("limits", {})
     imp = sub("import", {})
+    cards_raw = sub("cards", {})
 
     scheduler = SchedulerConfig(
         target_retention=_clamp_float(sched.get("target_retention"), 0.5, 0.99, DEFAULT_TARGET_RETENTION),
@@ -227,7 +254,13 @@ def _apply_overrides(raw: dict[str, Any] | None) -> StudyConfig:
         max_rows_default=_clamp_int(imp.get("max_rows_default"), 1000, 1_000_000, DEFAULT_IMPORT_MAX_ROWS),
         max_cell_chars_default=_clamp_int(imp.get("max_cell_chars_default"), 1000, 100_000, DEFAULT_IMPORT_MAX_CELL_CHARS),
     )
-    return StudyConfig(scheduler=scheduler, session=session, limits=limits, import_=import_)
+    cards = CardsConfig(
+        grammar_structure_production=_parse_bool(
+            cards_raw.get("grammar_structure_production"), DEFAULT_GRAMMAR_STRUCTURE_PRODUCTION
+        ),
+        grammar_cloze=_parse_bool(cards_raw.get("grammar_cloze"), DEFAULT_GRAMMAR_CLOZE),
+    )
+    return StudyConfig(scheduler=scheduler, session=session, limits=limits, import_=import_, cards=cards)
 
 
 _cached: StudyConfig | None = None

@@ -31,6 +31,8 @@ def test_get_study_config_returns_defaults_without_yaml():
         assert cfg.limits.search_examples_limit == 80
         assert cfg.import_.max_rows_default == 50_000
         assert cfg.import_.max_cell_chars_default == 20_000
+        assert cfg.cards.grammar_structure_production is True
+        assert cfg.cards.grammar_cloze is True
     finally:
         if old is not None:
             os.environ["STUDY_CONFIG_PATH"] = old
@@ -55,6 +57,9 @@ limits:
 import:
   max_rows_default: 10_000
   max_cell_chars_default: 5_000
+cards:
+  grammar_structure_production: false
+  grammar_cloze: "off"
 """)
         path = f.name
     try:
@@ -71,6 +76,8 @@ import:
         assert cfg.limits.list_cards_limit == 100
         assert cfg.import_.max_rows_default == 10_000
         assert cfg.import_.max_cell_chars_default == 5_000
+        assert cfg.cards.grammar_structure_production is False
+        assert cfg.cards.grammar_cloze is False
     finally:
         os.environ.pop("STUDY_CONFIG_PATH", None)
         Path(path).unlink(missing_ok=True)

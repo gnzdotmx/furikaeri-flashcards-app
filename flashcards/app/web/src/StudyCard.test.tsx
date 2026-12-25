@@ -54,7 +54,80 @@ describe("StudyCard", () => {
     );
     expect(screen.getByText("ことにする")).toBeInTheDocument();
     expect(screen.getByText(/毎日勉強することにした/)).toBeInTheDocument();
-    expect(screen.getByText("Press Space or \"Reveal answer\".")).toBeInTheDocument();
+    expect(screen.getByText('Press Space or "Reveal answer".')).toBeInTheDocument();
+  });
+
+  it("renders grammar cloze with blank and hides expression on front", () => {
+    const current = makeCard(
+      "grammar_cloze",
+      {
+        prompt: "Fill in the blank.",
+        sentence_cloze: "これは本____。",
+        blank: "だ",
+        expression: "だ",
+        example: "これは本だ。\nkore wa hon da.\nThis is a book.",
+      },
+      { meaning: "to be", expression: "だ", structure: "Noun + だ" }
+    );
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByText("Fill in the blank.")).toBeInTheDocument();
+    expect(screen.getByLabelText("blank")).toBeInTheDocument();
+    expect(screen.queryByText("だ", { selector: ".jpWord" })).not.toBeInTheDocument();
+  });
+
+  it("renders grammar structure production with meaning cue on front", () => {
+    const current = makeCard(
+      "grammar_structure_production",
+      {
+        prompt: "Recall the grammar structure.",
+        meaning: "to be (copula)",
+        expression: "だ",
+      },
+      { meaning: "to be (copula)", expression: "だ", structure: "Noun + だ" }
+    );
+    const { rerender } = render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByText("Recall the grammar structure.")).toBeInTheDocument();
+    expect(screen.getByText("to be (copula)")).toBeInTheDocument();
+    expect(screen.queryByText("Noun + だ")).not.toBeInTheDocument();
+
+    rerender(
+      <StudyCard
+        current={current}
+        revealed={true}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByText("Noun + だ")).toBeInTheDocument();
   });
 
   it("renders vocab card with word and reading", () => {
@@ -411,6 +484,46 @@ describe("StudyCard", () => {
     expect(screen.getByText("only back")).toBeInTheDocument();
   });
 
+  it("shows Edit card on the revealed back when onEditCard is provided", () => {
+    const current = makeCard("grammar_meaning_recognition", { expression: "x" }, { meaning: "y" });
+    const onEditCard = vi.fn();
+    render(
+      <StudyCard
+        current={current}
+        revealed={true}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        onEditCard={onEditCard}
+        {...defaultHandlers}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /edit card/i }));
+    expect(onEditCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Edit card when not revealed", () => {
+    const current = makeCard("grammar_meaning_recognition", { expression: "x" }, { meaning: "y" });
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        onEditCard={vi.fn()}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.queryByRole("button", { name: /edit card/i })).not.toBeInTheDocument();
+  });
+
   it("renders My note panel with Add note when studyNote is provided and empty", () => {
     const current = makeCard("grammar_meaning_recognition", { expression: "x" }, { meaning: "y" });
     const studyNote = {
@@ -492,5 +605,169 @@ describe("StudyCard", () => {
     expect(screen.getByText("Recall: 〜ことにする")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /edit note/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /delete note/i })).toBeInTheDocument();
+  });
+
+  it("learn mode shows Show answer before reveal, not disabled grade buttons", () => {
+    const current = makeCard("grammar_meaning_recognition", { expression: "x" }, { meaning: "y" });
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        studyMode="learn"
+        onLearnAnswer={vi.fn()}
+        {...defaultHandlers}
+      />
+    );
+    const showAnswer = screen.getByRole("button", { name: /reveal answer/i });
+    expect(showAnswer).toBeInTheDocument();
+    expect(showAnswer.textContent).toMatch(/Show answer \(Space\)/);
+    expect(screen.queryByRole("button", { name: /don't know/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^know$/i })).not.toBeInTheDocument();
+  });
+
+  it("learn mode shows Know and Don't know after reveal", () => {
+    const current = makeCard("grammar_meaning_recognition", { expression: "x" }, { meaning: "y" });
+    const onLearnAnswer = vi.fn();
+    render(
+      <StudyCard
+        current={current}
+        revealed={true}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        studyMode="learn"
+        onLearnAnswer={onLearnAnswer}
+        {...defaultHandlers}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /don't know/i }));
+    expect(onLearnAnswer).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: /know \(3\)/i }));
+    expect(onLearnAnswer).toHaveBeenCalledWith(true);
+  });
+
+  it("write mode shows typed answer input and Check button", () => {
+    const current = makeCard("vocab_meaning_recall", { word: "日" }, { meaning: "day" });
+    const onWriteAnswer = vi.fn();
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        studyMode="write"
+        onWriteAnswer={onWriteAnswer}
+        {...defaultHandlers}
+      />
+    );
+    const input = screen.getByRole("textbox", { name: /typed answer/i });
+    fireEvent.change(input, { target: { value: "day" } });
+    fireEvent.click(screen.getByRole("button", { name: /check answer/i }));
+    expect(onWriteAnswer).toHaveBeenCalledWith("day");
+  });
+
+  it("write mode shows feedback and Continue after check", () => {
+    const current = makeCard("vocab_meaning_recall", { word: "日" }, { meaning: "day" });
+    const onWriteContinue = vi.fn();
+    render(
+      <StudyCard
+        current={current}
+        revealed={true}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        studyMode="write"
+        onWriteAnswer={vi.fn()}
+        onWriteContinue={onWriteContinue}
+        writeFeedback={{ match: "correct", expected_answer: "day", rating: "good" }}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByText("Correct")).toBeInTheDocument();
+    expect(screen.getByText(/Expected:/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /continue to next card/i }));
+    expect(onWriteContinue).toHaveBeenCalled();
+  });
+
+  it("flashcards mode shows reveal without rating buttons", () => {
+    const current = makeCard("vocab_recognition", { word: "日" }, { meaning: "day" });
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        studyMode="flashcards"
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByRole("button", { name: /reveal or hide answer/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rate again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rate good/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/browse only/i)).toBeInTheDocument();
+  });
+
+  it("renders star toggle and calls onToggleStar", () => {
+    const onToggleStar = vi.fn();
+    const current = makeCard("vocab_recognition", { word: "日" }, { meaning: "day" });
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        starred={false}
+        onToggleStar={onToggleStar}
+        {...defaultHandlers}
+      />
+    );
+    const btn = screen.getByRole("button", { name: /star card/i });
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(btn);
+    expect(onToggleStar).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows starred state on toggle button", () => {
+    const current = makeCard("vocab_recognition", { word: "日" }, { meaning: "day" });
+    render(
+      <StudyCard
+        current={current}
+        revealed={false}
+        furiganaMode="off"
+        busy={false}
+        hintsUsed={0}
+        answerSavedFlash={false}
+        answerSavedTotal={null}
+        audioError={null}
+        starred
+        onToggleStar={vi.fn()}
+        {...defaultHandlers}
+      />
+    );
+    expect(screen.getByRole("button", { name: /unstar card/i })).toHaveAttribute("aria-pressed", "true");
   });
 });

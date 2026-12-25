@@ -25,7 +25,22 @@ class AuthSessionRepository(BaseRepository):
         ).fetchone()
         return dict(row) if row else None
 
+    def extend_expiry(self, jti: str, expires_at: int, now: int | None = None) -> bool:
+        """Set expires_at for a still-valid session. Returns True if a row was updated."""
+        if now is None:
+            now = int(time.time())
+        cur = self._conn.execute(
+            "UPDATE auth_sessions SET expires_at = ? WHERE jti = ? AND expires_at > ?;",
+            (expires_at, jti, now),
+        )
+        return cur.rowcount > 0
+
     def delete_by_jti(self, jti: str) -> bool:
         """Delete session by jti. Returns True if a row was deleted."""
         cur = self._conn.execute("DELETE FROM auth_sessions WHERE jti = ?;", (jti,))
         return cur.rowcount > 0
+
+    def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all sessions for a user (e.g. after password reset). Returns count deleted."""
+        cur = self._conn.execute("DELETE FROM auth_sessions WHERE user_id = ?;", (user_id,))
+        return int(cur.rowcount or 0)

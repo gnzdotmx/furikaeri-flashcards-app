@@ -44,6 +44,10 @@ htmlcov/
 coverage.xml
 *.cover
 .hypothesis/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
 
 # Node (flashcards/app/web)
 node_modules/
@@ -80,3 +84,5 @@ logs/
 # Temporary files
 *.tmp
 *.tmp_pydeps
+# Machine-specific secrets and deploy values. Never commit this folder.
+local-config/

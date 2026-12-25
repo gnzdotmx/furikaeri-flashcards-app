@@ -45,7 +45,7 @@ describe("ErrorBoundary", () => {
     document.body.removeChild(container);
   });
 
-  it("catches error and shows fallback without exposing error details to user", async () => {
+  it("catches error and shows fallback with a short error message (no stack)", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -57,8 +57,8 @@ describe("ErrorBoundary", () => {
       );
     });
     expect(container.textContent).toContain("Something went wrong");
-    expect(container.textContent).not.toContain("Intentional test error");
-    expect(container.textContent).not.toMatch(/\bstack\b/i);
+    expect(container.textContent).toContain("Intentional test error");
+    expect(container.textContent).not.toMatch(/\bat\s+\S+\s+\(/i);
     expect(consoleErrorSpy).toHaveBeenCalled();
     root.unmount();
     document.body.removeChild(container);

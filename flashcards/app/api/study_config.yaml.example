@@ -78,3 +78,14 @@ limits:
 import:
   max_rows_default: 50000
   max_cell_chars_default: 20000
+
+# ---------------------------------------------------------------------------
+# Card generation (applied on import / reimport)
+# ---------------------------------------------------------------------------
+cards:
+  # When true and grammar_structure looks like a pattern (not scraped docs), emit
+  # grammar_structure_production cards (cue = meaning, answer = structure).
+  grammar_structure_production: true
+  # When true and an example sentence contains the grammar expression, emit
+  # grammar_cloze cards (blank in the example sentence).
+  grammar_cloze: true

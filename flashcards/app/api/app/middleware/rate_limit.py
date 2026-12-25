@@ -44,6 +44,10 @@ class TokenBucketLimiter:
 IMPORT_LIMITER = TokenBucketLimiter(capacity=5, refill_per_sec=0.1)
 TTS_LIMITER = TokenBucketLimiter(capacity=10, refill_per_sec=0.5)
 AUTH_LIMITER = TokenBucketLimiter(capacity=10, refill_per_sec=0.2)
+# Stricter limit for forgot-password to slow enumeration / mail spam.
+FORGOT_PASSWORD_LIMITER = TokenBucketLimiter(capacity=3, refill_per_sec=0.05)
+# Fork clones decks; keep modest to avoid abuse / DB spikes.
+FORK_LIMITER = TokenBucketLimiter(capacity=5, refill_per_sec=0.1)
 
 
 def client_ip(request: Request) -> str:
@@ -64,8 +68,16 @@ async def rate_limit_middleware(request: Request, call_next):
     if (path.startswith("/tts") or path.startswith("/api/tts")) and request.method in ("POST", "GET"):
         if not TTS_LIMITER.allow(f"tts:{ip}", cost=1.0):
             raise HTTPException(status_code=429, detail="rate limited")
-    if "/auth/register" in path or "/auth/login" in path:
+    if "/auth/register" in path or "/auth/login" in path or "/auth/reset-password" in path:
         if request.method == "POST" and not AUTH_LIMITER.allow(f"auth:{ip}", cost=1.0):
+            raise HTTPException(status_code=429, detail="rate limited")
+    if "/auth/forgot-password" in path and request.method == "POST":
+        if not FORGOT_PASSWORD_LIMITER.allow(f"forgot:{ip}", cost=1.0):
+            raise HTTPException(status_code=429, detail="rate limited")
+    if request.method == "POST" and (
+        path.endswith("/fork") and ("/decks/" in path or path.startswith("/api/decks/"))
+    ):
+        if not FORK_LIMITER.allow(f"fork:{ip}", cost=1.0):
             raise HTTPException(status_code=429, detail="rate limited")
 
     return await call_next(request)

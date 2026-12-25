@@ -3,6 +3,7 @@
 import json
 import logging
 import random
+from typing import Any
 
 from ..db import transaction
 from ..repositories.cards import CardRepository
@@ -17,8 +18,86 @@ from ..study_config import get_study_config
 from ..personalization.bandit import reward_from_outcome
 from ..personalization.repository import BanditRepository, FsrsParamsRepository
 from ..cards.types import CardType
+from ..quiz.generator import (
+    QuizQuestion,
+    QuizSessionState,
+    apply_quiz_answer,
+    build_quiz_summary,
+    generate_test_questions,
+    is_quiz_complete,
+    quiz_progress,
+)
 
 logger = logging.getLogger(__name__)
+
+LEARN_MODE = "learn"
+TEST_MODE = "test"
+
+
+def _parse_learn_state(raw: str | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _serialize_learn_state(state: dict[str, Any]) -> str:
+    return json.dumps(state, separators=(",", ":"))
+
+
+def init_learn_state(*, batch_card_ids: list[str], batch_size: int) -> dict[str, Any]:
+    """Build initial learn queue: shuffled batch, empty mastered set."""
+    queue = list(batch_card_ids)
+    random.shuffle(queue)
+    return {
+        "batch_size": batch_size,
+        "batch_card_ids": batch_card_ids,
+        "mastered": [],
+        "queue": queue,
+        "retries": 0,
+        "answers": 0,
+    }
+
+
+def learn_progress(state: dict[str, Any]) -> dict[str, int]:
+    batch_total = len(state.get("batch_card_ids") or [])
+    mastered = state.get("mastered") or []
+    return {
+        "mastered_count": len(mastered),
+        "batch_total": batch_total,
+        "retries": int(state.get("retries") or 0),
+        "answers": int(state.get("answers") or 0),
+    }
+
+
+def apply_learn_answer(state: dict[str, Any], *, card_id: str, know: bool) -> dict[str, Any]:
+    """Update learn queue after an answer. Returns updated state."""
+    queue = list(state.get("queue") or [])
+    mastered = list(state.get("mastered") or [])
+    if not queue or queue[0] != card_id:
+        raise ValueError("card is not the current learn card")
+
+    queue.pop(0)
+    state["answers"] = int(state.get("answers") or 0) + 1
+    if know:
+        if card_id not in mastered:
+            mastered.append(card_id)
+    else:
+        queue.append(card_id)
+        state["retries"] = int(state.get("retries") or 0) + 1
+
+    state["queue"] = queue
+    state["mastered"] = mastered
+    return state
+
+
+def is_learn_complete(state: dict[str, Any]) -> bool:
+    batch_ids = state.get("batch_card_ids") or []
+    mastered = state.get("mastered") or []
+    return len(batch_ids) > 0 and len(mastered) >= len(batch_ids)
 
 
 def start_session(
@@ -28,26 +107,94 @@ def start_session(
     mode: str,
     new_limit: int,
     include_listening: bool,
-) -> str:
-    """Create study session. Returns session_id."""
+    batch_size: int | None = None,
+    question_count: int | None = None,
+    starred_only: bool = False,
+) -> tuple[str, dict[str, Any] | None]:
+    """Create study session. Returns (session_id, mode_meta or None)."""
+    learn_state_json = None
+    mode_meta = None
+    effective_new_limit = new_limit
+
+    if mode == LEARN_MODE:
+        if batch_size is None or batch_size < 1:
+            raise ValueError("batch_size required for learn mode")
+        cards = CardRepository(conn)
+        exclude_listening = () if include_listening else (CardType.VOCAB_LISTENING,)
+        batch_card_ids = cards.get_learn_batch_card_ids(
+            deck_id=deck_id,
+            user_id=user_id,
+            batch_size=int(batch_size),
+            exclude_card_types=exclude_listening,
+            starred_only=starred_only,
+        )
+        if not batch_card_ids:
+            raise ValueError(
+                "no starred cards available for learn batch"
+                if starred_only
+                else "no cards available for learn batch"
+            )
+        actual_batch = len(batch_card_ids)
+        learn_state = init_learn_state(batch_card_ids=batch_card_ids, batch_size=actual_batch)
+        learn_state_json = _serialize_learn_state(learn_state)
+        effective_new_limit = actual_batch
+        mode_meta = learn_progress(learn_state)
+
+    elif mode == TEST_MODE:
+        if question_count is None or question_count < 1:
+            raise ValueError("question_count required for test mode")
+        cards = CardRepository(conn)
+        exclude_listening = () if include_listening else (CardType.VOCAB_LISTENING,)
+        pool = cards.get_test_pool_cards(
+            deck_id=deck_id,
+            user_id=user_id,
+            exclude_card_types=exclude_listening,
+            starred_only=starred_only,
+        )
+        questions = generate_test_questions(pool, question_count=int(question_count))
+        if not questions:
+            raise ValueError(
+                "no starred cards available for test session"
+                if starred_only
+                else "no cards available for test session"
+            )
+        test_state = QuizSessionState(
+            question_count=len(questions),
+            questions=[q.to_state() for q in questions],
+            index=0,
+            answers=[],
+            correct_count=0,
+        )
+        learn_state_json = _serialize_learn_state(test_state.to_json_dict())
+        effective_new_limit = len(questions)
+        mode_meta = quiz_progress(test_state)
+
     with transaction(conn):
         sid = SessionRepository(conn).create_session(
             user_id=user_id,
             deck_id=deck_id,
             mode=mode,
-            new_limit=new_limit,
+            new_limit=effective_new_limit,
             include_listening=include_listening,
+            starred_only=starred_only,
+            learn_state_json=learn_state_json,
         )
-    return sid
+    return sid, mode_meta
 
 
 def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
     """Pick next card or return done. Returns {kind: "done"} or {kind, card, new_remaining, presentation_defaults}."""
+    if sess.get("mode") == LEARN_MODE:
+        return _get_next_learn_card(conn, session_id, sess)
+    if sess.get("mode") == TEST_MODE:
+        return _get_next_test_card(conn, session_id, sess)
+
     sessions = SessionRepository(conn)
     user_id = sess["user_id"]
     deck_id = sess["deck_id"]
     new_remaining = max(0, int(sess["new_limit"]) - int(sess["new_shown"]))
     include_listening = bool(sess.get("include_listening", 1))
+    starred_only = bool(sess.get("starred_only", 0))
     cards = CardRepository(conn)
     exclude_listening = () if include_listening else (CardType.VOCAB_LISTENING,)
     now = utcnow()
@@ -67,6 +214,7 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
             limit=sess_cfg.candidate_limit,
             exclude_card_types=exclude_listening,
             label_tag=label,
+            starred_only=starred_only,
         )
         if num_learning_steps else []
     )
@@ -105,6 +253,7 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
                 limit=sess_cfg.candidate_limit,
                 exclude_card_types=exclude_listening,
                 label_tag=label,
+                starred_only=starred_only,
             )
             kind = "due"
         elif pool == "new" and new_remaining > 0:
@@ -115,6 +264,7 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
                 limit=sess_cfg.candidate_limit,
                 exclude_card_types=exclude_listening,
                 label_tag=label,
+                starred_only=starred_only,
             )
             kind = "new"
         elif pool == "hard":
@@ -127,6 +277,7 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
                 limit=sess_cfg.candidate_limit,
                 exclude_card_types=exclude_listening,
                 label_tag=label,
+                starred_only=starred_only,
             )
             kind = "due"
         elif pool == "good":
@@ -139,6 +290,7 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
                 limit=sess_cfg.candidate_limit,
                 exclude_card_types=exclude_listening,
                 label_tag=label,
+                starred_only=starred_only,
             )
             kind = "due"
         if candidates:
@@ -170,8 +322,170 @@ def get_next_card(conn, session_id: str, sess: dict, label: str | None) -> dict:
     return {"kind": "done"}
 
 
-def process_answer(conn, sess: dict, session_id: str, card_id: str, rating: str, time_ms: int, hints_used: int) -> dict:
+def _get_next_learn_card(conn, session_id: str, sess: dict) -> dict:
+    sessions = SessionRepository(conn)
+    user_id = sess["user_id"]
+    state = _parse_learn_state(sess.get("learn_state_json"))
+    if not state:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        return {"kind": "done"}
+
+    if is_learn_complete(state):
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        progress = learn_progress(state)
+        return {"kind": "done", "learn_summary": _learn_summary(state, progress, sess)}
+
+    queue = state.get("queue") or []
+    if not queue:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        progress = learn_progress(state)
+        return {"kind": "done", "learn_summary": _learn_summary(state, progress, sess)}
+
+    card_id = queue[0]
+    cards = CardRepository(conn)
+    chosen = cards.get_card_full_by_id(card_id)
+    if not chosen:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        return {"kind": "done"}
+
+    furigana_mode = "hover"
+    progress = learn_progress(state)
+    with transaction(conn):
+        sessions.mark_seen(session_id=session_id, card_id=card_id)
+        EventRepository(conn).append_event(
+            user_id=user_id,
+            session_id=session_id,
+            event_type="card_shown",
+            payload_json=json.dumps(
+                {"v": 1, "card_id": card_id, "kind": "learn", "furigana_mode": furigana_mode},
+                separators=(",", ":"),
+            ),
+        )
+    return {
+        "kind": "learn",
+        "card": chosen,
+        "learn_progress": progress,
+        "presentation_defaults": {"furigana_mode": furigana_mode},
+    }
+
+
+def _learn_summary(state: dict[str, Any], progress: dict[str, int], sess: dict) -> dict[str, int]:
+    return {
+        "batch_total": progress["batch_total"],
+        "mastered_count": progress["mastered_count"],
+        "retries": progress["retries"],
+        "answers": progress["answers"],
+        "duration_ms": 0,
+    }
+
+
+def _parse_test_state(raw: str | None) -> QuizSessionState | None:
+    data = _parse_learn_state(raw)
+    if not data or "questions" not in data:
+        return None
+    try:
+        return QuizSessionState.from_json_dict(data)
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def _get_next_test_card(conn, session_id: str, sess: dict) -> dict:
+    sessions = SessionRepository(conn)
+    user_id = sess["user_id"]
+    state = _parse_test_state(sess.get("learn_state_json"))
+    if not state:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        return {"kind": "done"}
+
+    if is_quiz_complete(state):
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        return {"kind": "done", "test_summary": build_quiz_summary(state)}
+
+    q = QuizQuestion.from_state(state.questions[state.index])
+    cards = CardRepository(conn)
+    chosen = cards.get_card_full_by_id(q.card_id)
+    if not chosen:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+        return {"kind": "done"}
+
+    progress = quiz_progress(state)
+    with transaction(conn):
+        sessions.mark_seen(session_id=session_id, card_id=q.card_id)
+        EventRepository(conn).append_event(
+            user_id=user_id,
+            session_id=session_id,
+            event_type="card_shown",
+            payload_json=json.dumps(
+                {
+                    "v": 1,
+                    "card_id": q.card_id,
+                    "kind": "test",
+                    "question_type": q.question_type,
+                },
+                separators=(",", ":"),
+            ),
+        )
+    return {
+        "kind": "test",
+        "card": chosen,
+        "question": q.public_dict(),
+        "test_progress": progress,
+        "presentation_defaults": {"furigana_mode": "hover"},
+    }
+
+
+def process_answer(
+    conn,
+    sess: dict,
+    session_id: str,
+    card_id: str,
+    rating: str,
+    time_ms: int,
+    hints_used: int,
+    know: bool | None = None,
+    typed_answer: str | None = None,
+    selected_option: int | None = None,
+) -> dict:
     """Record answer, update review state and FSRS, maybe bandit. Returns response dict for POST answer."""
+    if sess.get("mode") == TEST_MODE:
+        if selected_option is None:
+            raise ValueError("selected_option required for test mode")
+        return _process_test_answer(
+            conn, sess, session_id, card_id, selected_option, time_ms, hints_used
+        )
+
+    write_match: dict[str, Any] | None = None
+    if typed_answer is not None:
+        from ..answers.matcher import match_card_typed_answer
+
+        card_row = CardRepository(conn).get_card_full_by_id(card_id)
+        if not card_row:
+            raise ValueError("card not found")
+        result = match_card_typed_answer(
+            card_type=str(card_row.get("card_type") or ""),
+            front_template=card_row.get("front_template"),
+            back_template=card_row.get("back_template"),
+            typed_answer=typed_answer,
+        )
+        rating = result.rating
+        write_match = {
+            "match": result.match,
+            "expected_answer": result.expected_answer,
+        }
+
+    if sess.get("mode") == LEARN_MODE:
+        out = _process_learn_answer(conn, sess, session_id, card_id, rating, time_ms, hints_used, know)
+        if write_match:
+            out.update(write_match)
+        return out
+
     import os
 
     from ..routes.common import process_token
@@ -320,7 +634,7 @@ def process_answer(conn, sess: dict, session_id: str, card_id: str, rating: str,
             extra={"session_id": session_id, "user_id": user_id, "card_id": card_id},
         )
 
-    return {
+    response: dict[str, Any] = {
         "ok": True,
         "card_id": card_id,
         "rating": rating,
@@ -335,3 +649,165 @@ def process_answer(conn, sess: dict, session_id: str, card_id: str, rating: str,
         "_pid": os.getpid(),
         "_process_token": process_token,
     }
+    if write_match:
+        response.update(write_match)
+    return response
+
+
+def _know_from_answer(*, know: bool | None, rating: str) -> bool:
+    if know is not None:
+        return bool(know)
+    return rating in ("good", "easy")
+
+
+def _process_learn_answer(
+    conn,
+    sess: dict,
+    session_id: str,
+    card_id: str,
+    rating: str,
+    time_ms: int,
+    hints_used: int,
+    know: bool | None,
+) -> dict:
+    import os
+
+    from ..routes.common import process_token
+
+    user_id = sess["user_id"]
+    sessions = SessionRepository(conn)
+    state = _parse_learn_state(sess.get("learn_state_json"))
+    if not state:
+        raise ValueError("learn session state missing")
+
+    resolved_know = _know_from_answer(know=know, rating=rating)
+    try:
+        state = apply_learn_answer(state, card_id=card_id, know=resolved_know)
+    except ValueError as e:
+        raise ValueError(str(e)) from e
+
+    with transaction(conn):
+        sessions.set_learn_state(session_id=session_id, learn_state_json=_serialize_learn_state(state))
+        EventRepository(conn).append_event(
+            user_id=user_id,
+            session_id=session_id,
+            event_type="answer_submitted",
+            payload_json=json.dumps(
+                {
+                    "v": 1,
+                    "card_id": card_id,
+                    "rating": rating,
+                    "know": resolved_know,
+                    "time_ms": time_ms,
+                    "hints_used": hints_used,
+                    "mode": LEARN_MODE,
+                },
+                separators=(",", ":"),
+            ),
+        )
+    conn.commit()
+
+    progress = learn_progress(state)
+    complete = is_learn_complete(state)
+    if complete:
+        with transaction(conn):
+            sessions.end_session(session_id=session_id)
+
+    answer_total_row = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM events WHERE user_id = ? AND event_type = 'answer_submitted';",
+        (user_id,),
+    ).fetchone()
+    answer_submitted_total = int(answer_total_row["cnt"]) if answer_total_row else 0
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "card_id": card_id,
+        "rating": rating,
+        "know": resolved_know,
+        "mode": LEARN_MODE,
+        "learn_progress": progress,
+        "session_complete": complete,
+        "answer_submitted_total": answer_submitted_total,
+        "_pid": os.getpid(),
+        "_process_token": process_token,
+    }
+    if complete:
+        result["learn_summary"] = _learn_summary(state, progress, sess)
+    return result
+
+
+def _process_test_answer(
+    conn,
+    sess: dict,
+    session_id: str,
+    card_id: str,
+    selected_option: int,
+    time_ms: int,
+    hints_used: int,
+) -> dict:
+    import os
+
+    from ..routes.common import process_token
+
+    user_id = sess["user_id"]
+    sessions = SessionRepository(conn)
+    state = _parse_test_state(sess.get("learn_state_json"))
+    if not state:
+        raise ValueError("test session state missing")
+
+    try:
+        state, feedback = apply_quiz_answer(state, card_id=card_id, selected_option=int(selected_option))
+    except ValueError as e:
+        raise ValueError(str(e)) from e
+
+    rating = "good" if feedback["correct"] else "again"
+    complete = is_quiz_complete(state)
+
+    with transaction(conn):
+        sessions.set_mode_state(session_id=session_id, state_json=_serialize_learn_state(state.to_json_dict()))
+        EventRepository(conn).append_event(
+            user_id=user_id,
+            session_id=session_id,
+            event_type="answer_submitted",
+            payload_json=json.dumps(
+                {
+                    "v": 1,
+                    "card_id": card_id,
+                    "rating": rating,
+                    "correct": feedback["correct"],
+                    "selected_option": feedback["selected_option"],
+                    "time_ms": time_ms,
+                    "hints_used": hints_used,
+                    "mode": TEST_MODE,
+                },
+                separators=(",", ":"),
+            ),
+        )
+        if complete:
+            sessions.end_session(session_id=session_id)
+    conn.commit()
+
+    answer_total_row = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM events WHERE user_id = ? AND event_type = 'answer_submitted';",
+        (user_id,),
+    ).fetchone()
+    answer_submitted_total = int(answer_total_row["cnt"]) if answer_total_row else 0
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "card_id": card_id,
+        "rating": rating,
+        "correct": feedback["correct"],
+        "correct_index": feedback["correct_index"],
+        "selected_option": feedback["selected_option"],
+        "choices": feedback["choices"],
+        "mode": TEST_MODE,
+        "test_progress": quiz_progress(state),
+        "session_complete": complete,
+        "answer_submitted_total": answer_submitted_total,
+        "_pid": os.getpid(),
+        "_process_token": process_token,
+    }
+    if complete:
+        result["test_summary"] = build_quiz_summary(state)
+    return result

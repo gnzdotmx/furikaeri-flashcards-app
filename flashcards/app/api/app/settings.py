@@ -43,6 +43,38 @@ class Settings:
     jwt_secret: str
     jwt_algorithm: str
     csv_upload_max_bytes: int
+    app_public_url: str
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str
+    smtp_from: str
+    smtp_use_tls: bool
+    password_reset_ttl_seconds: int
+
+
+def _parse_smtp_port() -> int:
+    raw = os.getenv("SMTP_PORT", "").strip()
+    if not raw:
+        return 587
+    try:
+        port = int(raw)
+    except ValueError:
+        return 587
+    return max(1, min(port, 65535))
+
+
+def _parse_password_reset_ttl() -> int:
+    """Token lifetime in seconds (default 1 hour; clamped 5 min–24 h)."""
+    raw = os.getenv("PASSWORD_RESET_TTL_SECONDS", "").strip()
+    default = 3600
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(300, min(value, 86400))
 
 
 def load_settings() -> Settings:
@@ -68,6 +100,14 @@ def load_settings() -> Settings:
         jwt_secret=jwt_secret,
         jwt_algorithm=_getenv("JWT_ALGORITHM", "HS256"),
         csv_upload_max_bytes=_parse_csv_upload_max_bytes(),
+        app_public_url=_getenv("APP_PUBLIC_URL", "http://localhost:8000").rstrip("/"),
+        smtp_host=_getenv("SMTP_HOST", "").strip(),
+        smtp_port=_parse_smtp_port(),
+        smtp_user=_getenv("SMTP_USER", "").strip(),
+        smtp_password=_getenv("SMTP_PASSWORD", ""),
+        smtp_from=_getenv("SMTP_FROM", "").strip(),
+        smtp_use_tls=_getenv_bool("SMTP_USE_TLS", True),
+        password_reset_ttl_seconds=_parse_password_reset_ttl(),
     )
 
 

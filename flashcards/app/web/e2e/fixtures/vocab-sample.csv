@@ -1,0 +1,7 @@
+rank,word,reading_kana,reading_romaji,part_of_speech,labels,notes,meaning,example_1,example_2
+1,大切,たいせつ,taisetsu,Adjective,jlpt_n5;e2e,e2e fixture,important,大切にする,大切な人
+2,犬,いぬ,inu,Noun,jlpt_n5;e2e,e2e fixture,dog,犬が好き,犬を飼う
+3,猫,ねこ,neko,Noun,jlpt_n5;e2e,e2e fixture,cat,猫がいる,猫が好き
+4,本,ほん,hon,Noun,jlpt_n5;e2e,e2e fixture,book,本を読む,本がある
+5,水,みず,mizu,Noun,jlpt_n5;e2e,e2e fixture,water,水を飲む,水が冷たい
+6,山,やま,yama,Noun,jlpt_n5;e2e,e2e fixture,mountain,山に登る,山が見える

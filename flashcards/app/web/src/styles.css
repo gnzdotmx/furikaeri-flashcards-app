@@ -199,6 +199,8 @@ body {
   border-radius: 999px;
   padding: 10px 12px;
   cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
   transition: transform 80ms ease, background 120ms ease, border-color 120ms ease;
 }
 
@@ -414,6 +416,8 @@ select.input {
   color: var(--text);
   cursor: pointer;
   font-weight: 650;
+  text-decoration: none;
+  display: inline-block;
   transition: transform 80ms ease, background 120ms ease, border-color 120ms ease;
 }
 
@@ -444,6 +448,31 @@ select.input {
   border: 1px solid rgba(var(--danger-rgb), 0.50);
   background: rgba(var(--danger-rgb), 0.12);
   color: rgba(255, 255, 255, 0.92);
+}
+
+.alertSuccess {
+  border: 1px solid rgba(var(--ok-rgb), 0.45);
+  background: rgba(var(--ok-rgb), 0.14);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.buttonLink {
+  background: none;
+  border: none;
+  padding: 0;
+  color: rgba(255, 255, 255, 0.85);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.buttonLink:hover {
+  opacity: 0.9;
+}
+
+.buttonLink:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .statusPill {
@@ -641,11 +670,119 @@ select.input {
   font-size: 0.8rem;
 }
 
+.studyCardEditRow {
+  margin-top: 12px;
+}
+
+.cardEditOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.cardEditDialog {
+  width: min(560px, 100%);
+  max-height: min(90vh, 720px);
+  overflow: auto;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel, #1c1f26);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+
+.cardEditHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.cardEditTitle {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.cardEditType {
+  font-size: 0.85rem;
+}
+
+.cardEditHint {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+}
+
+.cardEditForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cardEditField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cardEditFields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cardEditActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Keyboard-only chrome (hidden on coarse pointers) */
+.kbdHint {
+  display: inline;
+}
+
 .studyTop {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   align-items: flex-end;
+}
+
+.studyTopMore {
+  display: contents;
+}
+
+.studyTopMore > summary {
+  display: none;
+  list-style: none;
+}
+
+.studyTopMore > summary::-webkit-details-marker {
+  display: none;
+}
+
+.studyTopMorePanel {
+  display: contents;
+}
+
+.studyStarBtn {
+  min-width: 2.25rem;
+  padding-left: 0.55rem;
+  padding-right: 0.55rem;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.studyStarBtnActive {
+  color: #c9a227;
+  border-color: rgba(201, 162, 39, 0.45);
 }
 
 .studyCard {
@@ -749,6 +886,17 @@ select.input {
   color: var(--text);
   padding: 0 3px;
   border-radius: 6px;
+}
+
+.clozeBlank {
+  display: inline-block;
+  min-width: 3.5em;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-bottom: 2px solid rgba(var(--accent-rgb), 0.75);
+  color: rgba(var(--accent-rgb), 0.95);
+  letter-spacing: 0.08em;
+  font-weight: 600;
 }
 
 /* --- Semantic UI accents --- */
@@ -996,6 +1144,479 @@ select.input {
 }
 .sessionProgressWrap {
   margin-bottom: 10px;
+}
+.studyModePicker {
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+.studyModeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.studyModeCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-height: 118px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.studyModeCard:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(255, 255, 255, 0.09);
+}
+.studyModeCard:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.9);
+  outline-offset: 2px;
+}
+.studyModeCard.isSelected {
+  border-color: rgba(var(--accent-rgb), 0.9);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.studyModeCard.isDisabled,
+.studyModeCard:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.studyModeCardIcon {
+  color: var(--accent);
+  display: inline-flex;
+  line-height: 0;
+}
+.studyModeCardName {
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.studyModeComingSoon {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 2px 6px;
+}
+.studyModeCardDesc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.studyModeOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+.studyModeBatch {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studyModeHint {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.writeAnswerForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.writeAnswerLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.writeAnswerInput {
+  width: 100%;
+  font-size: 1.05rem;
+}
+.writeFeedback {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #ccc);
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
+}
+.writeFeedbackTitle {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.writeFeedback-correct {
+  border-color: var(--color-success, #2e7d32);
+}
+.writeFeedback-partial {
+  border-color: var(--color-warning, #ed6c02);
+}
+.writeFeedback-wrong {
+  border-color: var(--color-danger, #c62828);
+}
+.writeFeedbackExpected {
+  font-size: 0.95rem;
+}
+.learnModeActions {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.learnModeActions .learnRevealButton {
+  width: 100%;
+}
+.learnModeHint {
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+}
+.learnRatingGroup {
+  width: 100%;
+  justify-content: center;
+}
+.sessionLearnProgress .sessionProgressNative::-webkit-progress-value {
+  background: #34d399;
+}
+.sessionTestProgress .sessionProgressNative::-webkit-progress-value {
+  background: #60a5fa;
+}
+.testView {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.testProgressLabel {
+  font-size: 13px;
+  color: var(--muted);
+}
+.testProgressLabel strong {
+  color: var(--text);
+}
+.testPrompt {
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+.testQuestionType {
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.testChoices {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.testChoice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+.testChoice input {
+  margin-top: 3px;
+}
+.testChoice-correct {
+  border-color: var(--color-success, #2e7d32);
+  background: rgba(46, 125, 50, 0.12);
+}
+.testChoice-wrong {
+  border-color: var(--color-danger, #c62828);
+  background: rgba(198, 40, 40, 0.12);
+}
+.testFeedback {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #ccc);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.testFeedbackTitle {
+  font-weight: 600;
+}
+.testFeedback-correct {
+  border-color: var(--color-success, #2e7d32);
+}
+.testFeedback-wrong {
+  border-color: var(--color-danger, #c62828);
+}
+.testMistakes {
+  margin-bottom: 14px;
+}
+.testMistakesTitle {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.testMistakesList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.testMistakeItem {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+.testMistakePrompt {
+  font-weight: 600;
+}
+.matchGame {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.matchStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.matchStats strong {
+  color: var(--text);
+}
+.matchGrid {
+  display: grid;
+  grid-template-columns: repeat(var(--match-cols, 4), minmax(0, 1fr));
+  gap: 10px;
+}
+.matchTile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 72px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.matchTile:focus-visible {
+  outline: 2px solid var(--accent, #60a5fa);
+  outline-offset: 2px;
+}
+.matchTile:disabled {
+  cursor: default;
+}
+.matchTile-selected {
+  border-color: var(--accent, #60a5fa);
+  background: rgba(96, 165, 250, 0.14);
+}
+.matchTile-matched {
+  border-color: var(--color-success, #2e7d32);
+  background: rgba(46, 125, 50, 0.14);
+  opacity: 0.92;
+}
+.matchTile-mismatch {
+  border-color: var(--color-danger, #c62828);
+  background: rgba(198, 40, 40, 0.14);
+}
+.matchTileSide {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.matchTileText {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.matchComplete {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+.matchCompleteTitle {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.matchActions {
+  flex-direction: row;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.matchError {
+  color: var(--color-danger, #c62828);
+}
+.gravityGame {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.gravityStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.gravityStats strong {
+  color: var(--text);
+}
+.gravityLivesFlash strong {
+  color: var(--color-danger, #c62828);
+}
+.gravityPlayfield {
+  position: relative;
+  height: min(52vh, 420px);
+  min-height: 240px;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(0, 0, 0, 0.18)),
+    repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 31px,
+      rgba(255, 255, 255, 0.03) 32px
+    );
+}
+.gravityPlayfield-miss {
+  box-shadow: inset 0 0 0 2px rgba(198, 40, 40, 0.45);
+}
+.gravityTerm {
+  position: absolute;
+  top: 0;
+  transform: translate3d(-50%, var(--gravity-y, 0px), 0) translateY(-50%);
+  max-width: 42%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 24, 32, 0.92);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  word-break: break-word;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+  will-change: transform;
+  contain: layout style;
+}
+.gravityFloor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(198, 40, 40, 0.55);
+}
+.gravityInputRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.gravityInput {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.gravityComplete {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+.gravityCompleteTitle {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.gravityActions {
+  flex-direction: row;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gravityError {
+  color: var(--color-danger, #c62828);
+}
+.flashcardsBrowse {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.flashcardsStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.flashcardsStats strong {
+  color: var(--text);
+}
+.flashcardsActions {
+  flex-direction: row;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.flashcardsError {
+  color: var(--color-danger, #c62828);
+}
+.sessionSummary {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.sessionSummaryTitle {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.sessionSummaryStats {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+}
+.sessionSummaryStats strong {
+  color: var(--text);
 }
 .sessionProgressLabel {
   font-size: 13px;
@@ -1415,6 +2036,51 @@ select.input {
 }
 
 /* =====================================================
+   TABLET / NARROW STUDY
+   Single-column study card + 2×2 ratings up to ~900px.
+   ===================================================== */
+
+@media (max-width: 900px) {
+  .studyCard {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .studyCard .divider {
+    display: none;
+  }
+
+  .studyCard .side {
+    padding: 14px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .studyCard .side:last-child {
+    border-bottom: none;
+  }
+
+  .ratingButtonsGroup {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    width: 100%;
+  }
+
+  .ratingButtonsGroup .button {
+    padding: 14px 12px;
+    font-size: 15px;
+    min-height: 48px;
+  }
+
+  .ratingButtonsGroup .ratingShortcutHint {
+    display: none;
+  }
+
+  .studyShell > .row > .buttonPrimary:first-child {
+    flex: 1 1 100%;
+  }
+}
+
+/* =====================================================
    MOBILE VIEW
    Touch-friendly, single-column layout for phones.
    Breakpoint: 640px (covers most phones in portrait).
@@ -1423,7 +2089,8 @@ select.input {
 @media (max-width: 640px) {
   /* --- Page & Header --- */
   .page {
-    padding: 16px 12px;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+      max(16px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
   }
 
   .appHeader {
@@ -1538,25 +2205,6 @@ select.input {
     font-size: 13px;
   }
 
-  /* --- Study Card: single column --- */
-  .studyCard {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
-
-  .studyCard .divider {
-    display: none;
-  }
-
-  .studyCard .side {
-    padding: 14px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .studyCard .side:last-child {
-    border-bottom: none;
-  }
-
   .side {
     padding: 14px 12px;
   }
@@ -1566,22 +2214,132 @@ select.input {
     margin-bottom: 8px;
   }
 
-  /* --- Study Top: wrap controls --- */
+  /* --- Study Top: collapse secondary controls into Options --- */
   .studyTop {
     gap: 8px;
-  }
-
-  .studyTop .label {
-    flex: 1 1 100%;
   }
 
   .studyTop .spacer {
     display: none;
   }
 
-  .studyTop .button {
+  .studyTopMore {
+    display: block;
+    flex: 1 1 100%;
+    order: 10;
+  }
+
+  .studyTopMore > summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 12px 16px;
+    font-size: 14px;
+    border-radius: var(--radius, 10px);
+    border: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.06);
+    cursor: pointer;
+  }
+
+  .studyTopMorePanel {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .studyTopMorePanel .label {
+    width: 100%;
+  }
+
+  .studyTop .studyStarBtn,
+  .studyTop > .button {
     flex: 1;
     min-width: 80px;
+  }
+
+  /* --- Card edit: full-viewport sheet --- */
+  .cardEditOverlay {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+
+  .cardEditDialog {
+    width: 100%;
+    max-height: none;
+    height: 100svh;
+    height: 100dvh;
+    border-radius: 0;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 0
+      max(12px, env(safe-area-inset-left, 0px));
+    box-shadow: none;
+  }
+
+  .cardEditForm {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cardEditFields {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 8px;
+  }
+
+  .cardEditActions {
+    flex: 0 0 auto;
+    position: sticky;
+    bottom: 0;
+    margin-top: 0;
+    padding: 12px 0 max(12px, env(safe-area-inset-bottom, 0px));
+    background: var(--panel, #1c1f26);
+    border-top: 1px solid var(--panel-border);
+    gap: 10px;
+  }
+
+  .cardEditActions .button {
+    flex: 1;
+  }
+
+  /* --- Study mode picker: single column --- */
+  .studyModeGrid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .studyModeCard {
+    min-height: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 14px;
+  }
+
+  .studyModeCardIcon {
+    flex: 0 0 auto;
+  }
+
+  .studyModeCardName {
+    flex: 1 1 auto;
+    font-size: 15px;
+  }
+
+  .studyModeCardDesc {
+    flex: 1 1 100%;
+    font-size: 12px;
   }
 
   /* --- Japanese text sizing for mobile --- */
@@ -1606,28 +2364,6 @@ select.input {
 
   .enStrong {
     font-size: 15px;
-  }
-
-  /* --- Rating Buttons: 2x2 grid for easier tapping --- */
-  .ratingButtonsGroup {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-    width: 100%;
-  }
-
-  .ratingButtonsGroup .button {
-    padding: 14px 12px;
-    font-size: 15px;
-    min-height: 48px;
-  }
-
-  .ratingButtonsGroup .ratingShortcutHint {
-    display: none;
-  }
-
-  /* --- Reveal button full width --- */
-  .studyShell > .row > .buttonPrimary:first-child {
-    flex: 1 1 100%;
   }
 
   /* --- Session Progress --- */
@@ -1863,6 +2599,41 @@ select.input {
     width: 100%;
   }
 
+  .matchGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    max-height: min(70vh, 560px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .matchTile {
+    min-height: 72px;
+    padding: 12px 10px;
+  }
+
+  .gravityPlayfield {
+    height: var(--gravity-playfield-height, min(46vh, 360px));
+    min-height: 120px;
+  }
+
+  .gravityInputRow {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg);
+  }
+
+  .gravityTerm {
+    max-width: 56%;
+    font-size: 0.98rem;
+  }
+
+  .gravityInputRow .button {
+    flex: 1 1 auto;
+  }
+
   .studySettingsToggle {
     order: -1;
   }
@@ -1937,14 +2708,35 @@ select.input {
   .exampleList li .button {
     min-height: 48px;
   }
+
+  .testChoice {
+    min-height: 44px;
+    align-items: center;
+    padding: 12px 14px;
+  }
+
+  .studyCardNoteRetry {
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 0.9rem;
+  }
+
+  .kbdHint {
+    display: none;
+  }
+
+  .ratingShortcutHint {
+    display: none;
+  }
 }
 
 /* =====================================================
-   SAFE AREA INSETS (iPhone notch, etc.)
+   SAFE AREA INSETS (iPhone notch / translucent status bar)
    ===================================================== */
 
-@supports (padding: env(safe-area-inset-bottom)) {
+@supports (padding: env(safe-area-inset-top)) {
   .page {
+    padding-top: max(32px, env(safe-area-inset-top));
     padding-left: max(12px, env(safe-area-inset-left));
     padding-right: max(12px, env(safe-area-inset-right));
     padding-bottom: max(16px, env(safe-area-inset-bottom));
@@ -1962,6 +2754,10 @@ select.input {
   .sessionProgressNative::-webkit-progress-value,
   .ratingBarFill {
     transition: none;
+  }
+
+  .gravityTerm {
+    will-change: auto;
   }
 }
 

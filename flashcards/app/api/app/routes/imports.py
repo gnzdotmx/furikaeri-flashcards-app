@@ -15,6 +15,7 @@ from ..imports.service import import_items_into_deck, sync_items_into_deck
 from ..imports.utils import decode_upload, norm_text, sniff_dialect
 from ..settings import Settings, get_settings
 from ..study_config import get_study_config
+from .dependencies import get_sqlite_path, require_deck_owner_access
 
 router = APIRouter()
 
@@ -58,18 +59,19 @@ async def import_sync(
     max_cell_chars: int | None = Form(None),
     file: UploadFile = File(...),
     user_id: str = Depends(get_current_user_id),
+    sqlite_path: str = Depends(get_sqlite_path),
     settings: Settings = Depends(get_settings),
 ):
     """Sync CSV to existing deck; new rows only or merge_examples for existing."""
     level = norm_text(level)
     if len(level) > 16:
         raise HTTPException(status_code=400, detail="level too long")
-    if len(deck_id) > 80:
-        raise HTTPException(status_code=400, detail="deck_id too long")
     if source_type not in ("grammar", "kanji", "vocabulary"):
         raise HTTPException(status_code=400, detail="source_type must be grammar|kanji|vocabulary")
     if merge_existing not in ("skip", "merge_examples", "replace_existing"):
         raise HTTPException(status_code=400, detail="merge_existing must be skip|merge_examples|replace_existing")
+
+    require_deck_owner_access(deck_id=deck_id, user_id=user_id, sqlite_path=sqlite_path)
 
     imp_cfg = get_study_config().import_
     max_rows_val = int(max_rows) if max_rows is not None else imp_cfg.max_rows_default
@@ -98,7 +100,7 @@ async def import_sync(
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    with connection(settings.sqlite_path) as conn:
+    with connection(sqlite_path) as conn:
         conn.execute("BEGIN;")
         try:
             result = sync_items_into_deck(
@@ -164,6 +166,7 @@ async def import_grammar(
                 source_type="grammar",
                 items=items,
                 merge_policy=merge_policy,
+                owner_user_id=user_id,
             )
             conn.execute("COMMIT;")
         except Exception as e:
@@ -217,6 +220,7 @@ async def import_kanji(
                 source_type="kanji",
                 items=items,
                 merge_policy=merge_policy,
+                owner_user_id=user_id,
             )
             conn.execute("COMMIT;")
         except Exception as e:
@@ -271,6 +275,7 @@ async def import_vocabulary(
                 source_type="vocabulary",
                 items=items,
                 merge_policy=merge_policy,
+                owner_user_id=user_id,
             )
             conn.execute("COMMIT;")
         except Exception as e:

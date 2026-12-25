@@ -51,6 +51,14 @@ class UserRepository(BaseRepository):
         ).fetchone()
         return dict(row) if row else None
 
+    def update_password_hash(self, user_id: str, password_hash: str) -> bool:
+        """Update password_hash for user. Returns True if a row was updated."""
+        cur = self._conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?;",
+            (password_hash, user_id),
+        )
+        return cur.rowcount > 0
+
     def ensure_single_user(self) -> str:
         row = self._conn.execute("SELECT id FROM users ORDER BY created_at ASC LIMIT 1;").fetchone()
         if row:

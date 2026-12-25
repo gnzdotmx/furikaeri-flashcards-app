@@ -4,8 +4,8 @@ import type { SessionCard } from "./api";
 export type FuriganaMode = "off" | "hover" | "on";
 
 export type StudyCardCurrent = {
-  kind: "due" | "new" | "learning";
-  new_remaining: number;
+  kind: "due" | "new" | "learning" | "learn";
+  new_remaining?: number;
   card: SessionCard;
 };
 
@@ -18,6 +18,12 @@ export type StudyCardNoteProps = {
   onReload: () => void;
   onSave: (body: string) => Promise<void>;
   onDelete: () => Promise<void>;
+};
+
+export type WriteFeedback = {
+  match: "correct" | "partial" | "wrong";
+  expected_answer: string;
+  rating: string;
 };
 
 export type StudyCardProps = {
@@ -33,11 +39,20 @@ export type StudyCardProps = {
   onAutoPlayChange?: (v: boolean) => void;
   onRevealToggle: () => void;
   onRate: (rating: "again" | "hard" | "good" | "easy") => void;
+  onLearnAnswer?: (know: boolean) => void;
+  onWriteAnswer?: (typedAnswer: string) => void;
+  onWriteContinue?: () => void;
+  writeFeedback?: WriteFeedback | null;
+  studyMode?: "review" | "learn" | "write" | "flashcards";
   onPlayAudio: () => void;
   onFuriganaChange: (mode: FuriganaMode) => void;
   studyFromExamples?: boolean;
   onStudyFromExamplesChange?: (v: boolean) => void;
   studyNote?: StudyCardNoteProps;
+  onEditCard?: () => void;
+  starred?: boolean;
+  starBusy?: boolean;
+  onToggleStar?: () => void | Promise<void>;
 };
 
 /** Filter example entries to those with non-empty first line (same empty handling as kanji/grammar/vocab). */

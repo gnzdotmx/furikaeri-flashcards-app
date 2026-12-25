@@ -3,18 +3,34 @@
 import pytest
 
 from app.cards.factory import (
+    CLOZE_BLANK,
     CardFactory,
     _first_example,
     _first_example_line_for_display,
+    _grammar_expression_fragments,
+    _is_usable_grammar_structure,
+    _make_cloze_sentence,
     _split_example,
     _tags_base,
 )
 from app.cards.types import CardType
+from app.study_config import CardsConfig
 
 
 @pytest.fixture
 def factory() -> CardFactory:
     return CardFactory()
+
+
+@pytest.fixture
+def cards_off() -> CardsConfig:
+    """Disable optional grammar types so existing single-card tests stay focused."""
+    return CardsConfig(grammar_structure_production=False, grammar_cloze=False)
+
+
+@pytest.fixture
+def cards_on() -> CardsConfig:
+    return CardsConfig(grammar_structure_production=True, grammar_cloze=True)
 
 
 # --- _tags_base ---
@@ -119,7 +135,7 @@ def test_generate_for_note_unknown_source_returns_empty(factory: CardFactory) ->
     assert out == []
 
 
-def test_generate_for_note_normalizes_deck_name_and_level(factory: CardFactory) -> None:
+def test_generate_for_note_normalizes_deck_name_and_level(factory: CardFactory, cards_off: CardsConfig) -> None:
     """norm_text is applied to deck_name, level, note_key (whitespace collapsed)."""
     out = factory.generate_for_note(
         deck_name="  N5   Grammar  ",
@@ -127,13 +143,14 @@ def test_generate_for_note_normalizes_deck_name_and_level(factory: CardFactory) 
         level="  N5  ",
         note_key="  x  ",
         fields={"japanese_expression": "x", "english_meaning": "y"},
+        cards_config=cards_off,
     )
     assert len(out) == 1
     assert "level:N5" in out[0].tags
     assert out[0].front["expression"] == "x"
 
 
-def test_grammar_generates_one_card(factory: CardFactory) -> None:
+def test_grammar_generates_one_card(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="N5 Grammar",
         source_type="grammar",
@@ -145,6 +162,7 @@ def test_grammar_generates_one_card(factory: CardFactory) -> None:
             "grammar_structure": "Noun + だ",
             "examples": ["これは本だ。", "That is a book."],
         },
+        cards_config=cards_off,
     )
     assert len(out) == 1
     spec = out[0]
@@ -158,20 +176,111 @@ def test_grammar_generates_one_card(factory: CardFactory) -> None:
     assert spec.card_id  # stable_card_id produced
 
 
-def test_grammar_empty_examples_uses_note_key_for_expression(factory: CardFactory) -> None:
+def test_grammar_generates_structure_and_cloze_when_enabled(factory: CardFactory, cards_on: CardsConfig) -> None:
+    out = factory.generate_for_note(
+        deck_name="N5 Grammar",
+        source_type="grammar",
+        level="N5",
+        note_key="だ / です",
+        fields={
+            "japanese_expression": "だ / です",
+            "english_meaning": "to be (copula)",
+            "grammar_structure": "Noun + だ",
+            "examples": ["これは本だ。\nkore wa hon da.\nThis is a book."],
+        },
+        cards_config=cards_on,
+    )
+    types = [s.card_type for s in out]
+    assert CardType.GRAMMAR_MEANING_RECOGNITION in types
+    assert CardType.GRAMMAR_STRUCTURE_PRODUCTION in types
+    assert CardType.GRAMMAR_CLOZE in types
+    assert len(out) == 3
+
+    structure = next(s for s in out if s.card_type == CardType.GRAMMAR_STRUCTURE_PRODUCTION)
+    assert structure.front["prompt"] == "Recall the grammar structure."
+    assert structure.front["meaning"] == "to be (copula)"
+    assert structure.back["structure"] == "Noun + だ"
+    assert "expression" in structure.front
+
+    cloze = next(s for s in out if s.card_type == CardType.GRAMMAR_CLOZE)
+    assert cloze.front["sentence_cloze"] == f"これは本{CLOZE_BLANK}。"
+    assert cloze.front["blank"] == "だ"
+    assert cloze.front["prompt"] == "Fill in the blank."
+    assert CLOZE_BLANK in cloze.front["sentence_cloze"]
+
+
+def test_grammar_cloze_skips_when_expression_not_in_example(factory: CardFactory, cards_on: CardsConfig) -> None:
+    out = factory.generate_for_note(
+        deck_name="Deck",
+        source_type="grammar",
+        level="N5",
+        note_key="ことにする",
+        fields={
+            "japanese_expression": "ことにする",
+            "english_meaning": "decide to",
+            "grammar_structure": "Vる + ことにする",
+            "examples": ["今日は暑いですね。"],
+        },
+        cards_config=cards_on,
+    )
+    types = [s.card_type for s in out]
+    assert CardType.GRAMMAR_MEANING_RECOGNITION in types
+    assert CardType.GRAMMAR_STRUCTURE_PRODUCTION in types
+    assert CardType.GRAMMAR_CLOZE not in types
+
+
+def test_grammar_structure_skipped_for_scraped_docs(factory: CardFactory, cards_on: CardsConfig) -> None:
+    scraped = "Meaning 意味 to be\nexample sentences\nvocabulary list\nrelated grammar\nLevel: JLPT N5"
+    out = factory.generate_for_note(
+        deck_name="Deck",
+        source_type="grammar",
+        level="N5",
+        note_key="だ",
+        fields={
+            "japanese_expression": "だ",
+            "english_meaning": "to be",
+            "grammar_structure": scraped,
+            "examples": ["これは本だ。"],
+        },
+        cards_config=cards_on,
+    )
+    types = [s.card_type for s in out]
+    assert CardType.GRAMMAR_STRUCTURE_PRODUCTION not in types
+    assert CardType.GRAMMAR_CLOZE in types
+
+
+def test_grammar_expression_fragments_strips_romaji_and_splits() -> None:
+    assert _grammar_expression_fragments("だ / です(da / desu)") == ["です", "だ"]
+    assert _grammar_expression_fragments("だけ(dake)") == ["だけ"]
+
+
+def test_make_cloze_sentence_replaces_longest_match() -> None:
+    result = _make_cloze_sentence("彼はもうすぐ来るだろう。", ["だろう", "だ"])
+    assert result == (f"彼はもうすぐ来る{CLOZE_BLANK}。", "だろう")
+
+
+def test_is_usable_grammar_structure() -> None:
+    assert _is_usable_grammar_structure("Noun + だ") is True
+    assert _is_usable_grammar_structure("") is False
+    assert _is_usable_grammar_structure("Meaning 意味 only") is False
+    assert _is_usable_grammar_structure("a\nb\nc") is False
+
+
+def test_grammar_empty_examples_uses_note_key_for_expression(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
         level="N4",
         note_key="こと",
         fields={"english_meaning": "thing", "examples": []},
+        cards_config=cards_off,
     )
     assert len(out) == 1
     assert out[0].front["expression"] == "こと"
     assert out[0].front["example"] == ""
 
 
-def test_grammar_examples_not_list_treated_as_empty(factory: CardFactory) -> None:
+def test_grammar_examples_not_list_treated_as_empty(factory: CardFactory, cards_off: CardsConfig) -> None:
     """When examples is not a list (e.g. string or missing), backend uses [] so ex0 is empty."""
     out = factory.generate_for_note(
         deck_name="Deck",
@@ -179,46 +288,50 @@ def test_grammar_examples_not_list_treated_as_empty(factory: CardFactory) -> Non
         level="N5",
         note_key="x",
         fields={"japanese_expression": "x", "english_meaning": "y", "examples": "not-a-list"},
+        cards_config=cards_off,
     )
     assert len(out) == 1
     assert out[0].front["example"] == ""
 
 
-def test_grammar_expression_fallback_from_note_key(factory: CardFactory) -> None:
+def test_grammar_expression_fallback_from_note_key(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
         level="N5",
         note_key="だ",
         fields={"english_meaning": "copula"},  # no japanese_expression
+        cards_config=cards_off,
     )
     assert len(out) == 1
     assert out[0].front["expression"] == "だ"
 
 
-def test_grammar_structure_empty_when_missing(factory: CardFactory) -> None:
+def test_grammar_structure_empty_when_missing(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
         level="N5",
         note_key="x",
         fields={"japanese_expression": "x", "english_meaning": "y"},
+        cards_config=cards_off,
     )
     assert out[0].back["structure"] == ""
 
 
-def test_grammar_meaning_empty_when_missing(factory: CardFactory) -> None:
+def test_grammar_meaning_empty_when_missing(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
         level="N5",
         note_key="x",
         fields={"japanese_expression": "x"},
+        cards_config=cards_off,
     )
     assert out[0].back["meaning"] == ""
 
 
-def test_grammar_back_examples_capped_at_five(factory: CardFactory) -> None:
+def test_grammar_back_examples_capped_at_five(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
@@ -229,6 +342,7 @@ def test_grammar_back_examples_capped_at_five(factory: CardFactory) -> None:
             "english_meaning": "y",
             "examples": ["a", "b", "c", "d", "e", "f"],
         },
+        cards_config=cards_off,
     )
     assert len(out[0].back["examples"]) == 5
     assert out[0].back["examples"] == ["a", "b", "c", "d", "e"]
@@ -548,7 +662,7 @@ def test_import_notes_appear_on_card_back(factory: CardFactory) -> None:
     assert spec.back.get("notes") == "Transitive\nSame family as 試験"
 
 
-def test_grammar_labels_and_notes_on_back_and_tags(factory: CardFactory) -> None:
+def test_grammar_labels_and_notes_on_back_and_tags(factory: CardFactory, cards_off: CardsConfig) -> None:
     out = factory.generate_for_note(
         deck_name="Deck",
         source_type="grammar",
@@ -560,6 +674,7 @@ def test_grammar_labels_and_notes_on_back_and_tags(factory: CardFactory) -> None
             "labels": ["core"],
             "notes": "Copula",
         },
+        cards_config=cards_off,
     )
     spec = out[0]
     assert "label:core" in spec.tags
@@ -587,13 +702,14 @@ def test_vocab_labels_emitted_as_label_tags(factory: CardFactory) -> None:
     assert not any(t == "label:" for t in tags_for_meaning)
 
 
-def test_stable_card_ids_deterministic(factory: CardFactory) -> None:
+def test_stable_card_ids_deterministic(factory: CardFactory, cards_off: CardsConfig) -> None:
     out1 = factory.generate_for_note(
         deck_name="D",
         source_type="grammar",
         level="N5",
         note_key="x",
         fields={"japanese_expression": "x", "english_meaning": "y"},
+        cards_config=cards_off,
     )
     out2 = factory.generate_for_note(
         deck_name="D",
@@ -601,5 +717,6 @@ def test_stable_card_ids_deterministic(factory: CardFactory) -> None:
         level="N5",
         note_key="x",
         fields={"japanese_expression": "x", "english_meaning": "y"},
+        cards_config=cards_off,
     )
     assert out1[0].card_id == out2[0].card_id

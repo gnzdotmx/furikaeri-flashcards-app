@@ -133,7 +133,7 @@ export function SearchTab(props: SearchTabProps) {
           value={searchExamplesQuery}
           onChange={(e) => setSearchExamplesQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), onSearchExamples())}
-          style={{ minWidth: "200px", flex: 1 }}
+          style={{ minWidth: 0, flex: 1 }}
           aria-label="Search examples"
         />
         <button type="button" className="button buttonPrimary" onClick={onSearchExamples} disabled={searchExamplesLoading}>

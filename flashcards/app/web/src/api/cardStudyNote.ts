@@ -1,4 +1,4 @@
-import { authHeaders } from "./core";
+import { apiFetchInit } from "./core";
 
 export type CardStudyNoteResponse = {
   card_id: string;
@@ -7,30 +7,31 @@ export type CardStudyNoteResponse = {
 };
 
 export async function fetchCardStudyNote(cardId: string): Promise<CardStudyNoteResponse> {
-  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/study-note`, {
-    headers: authHeaders(),
-  });
+  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/study-note`, apiFetchInit());
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { detail?: string })?.detail ?? `fetch study note failed: ${res.status}`);
   return data as CardStudyNoteResponse;
 }
 
 export async function putCardStudyNote(cardId: string, body: string): Promise<CardStudyNoteResponse> {
-  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/study-note`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ body }),
-  });
+  const res = await fetch(
+    `/api/cards/${encodeURIComponent(cardId)}/study-note`,
+    apiFetchInit({
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body }),
+    }),
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { detail?: string })?.detail ?? `save study note failed: ${res.status}`);
   return data as CardStudyNoteResponse;
 }
 
 export async function deleteCardStudyNote(cardId: string): Promise<void> {
-  const res = await fetch(`/api/cards/${encodeURIComponent(cardId)}/study-note`, {
-    method: "DELETE",
-    headers: authHeaders(),
-  });
+  const res = await fetch(
+    `/api/cards/${encodeURIComponent(cardId)}/study-note`,
+    apiFetchInit({ method: "DELETE" }),
+  );
   if (res.status === 404) return;
   if (res.ok) return;
   const data = await res.json().catch(() => ({}));

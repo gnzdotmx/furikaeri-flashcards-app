@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..imports.utils import norm_text
+from ..study_config import CardsConfig, get_study_config
 from .types import CardSpec, CardType, stable_card_id
+
+_PAREN_RE = re.compile(r"\([^)]*\)|（[^）]*）")
+_SLASH_SPLIT_RE = re.compile(r"[/／]")
+CLOZE_BLANK = "____"
 
 
 def _tags_base(source_type: str, level: str, card_type: str) -> list[str]:
@@ -66,6 +72,37 @@ def _split_example(example_block: str) -> dict[str, str]:
     return out
 
 
+def _grammar_expression_fragments(expr: str) -> list[str]:
+    """Strip (romaji) notes and split on / so cloze can match example sentences."""
+    base = _PAREN_RE.sub("", expr or "").strip()
+    parts = [p.strip() for p in _SLASH_SPLIT_RE.split(base) if p.strip()]
+    # Longest first so longer forms win when overlapping.
+    return sorted(parts, key=len, reverse=True)
+
+
+def _make_cloze_sentence(sentence_jp: str, fragments: list[str]) -> tuple[str, str] | None:
+    """Replace the first matching fragment with a blank. Returns (cloze, matched) or None."""
+    if not sentence_jp or not fragments:
+        return None
+    for frag in fragments:
+        if frag and frag in sentence_jp:
+            return sentence_jp.replace(frag, CLOZE_BLANK), frag
+    return None
+
+
+def _is_usable_grammar_structure(structure: str) -> bool:
+    """True when structure looks like a pattern, not scraped documentation."""
+    s = (structure or "").strip()
+    if not s or len(s) > 200:
+        return False
+    if s.count("\n") > 1:
+        return False
+    first = s.split("\n", 1)[0].strip().casefold()
+    if first.startswith("meaning") or first.startswith("意味"):
+        return False
+    return True
+
+
 class CardFactory:
     """Generate CardSpecs from a note's fields dict."""
 
@@ -77,25 +114,38 @@ class CardFactory:
         level: str,
         note_key: str,
         fields: dict[str, Any],
+        cards_config: CardsConfig | None = None,
     ) -> list[CardSpec]:
         deck_name = norm_text(deck_name)
         level = norm_text(level)
         note_key = norm_text(note_key)
+        cfg = cards_config if cards_config is not None else get_study_config().cards
 
         if source_type == "grammar":
-            return self._grammar(deck_name=deck_name, level=level, note_key=note_key, fields=fields)
+            return self._grammar(
+                deck_name=deck_name, level=level, note_key=note_key, fields=fields, cards_config=cfg
+            )
         if source_type == "kanji":
             return self._kanji(deck_name=deck_name, level=level, note_key=note_key, fields=fields)
         if source_type == "vocabulary":
             return self._vocab(deck_name=deck_name, level=level, note_key=note_key, fields=fields)
         return []
 
-    def _grammar(self, *, deck_name: str, level: str, note_key: str, fields: dict[str, Any]) -> list[CardSpec]:
+    def _grammar(
+        self,
+        *,
+        deck_name: str,
+        level: str,
+        note_key: str,
+        fields: dict[str, Any],
+        cards_config: CardsConfig,
+    ) -> list[CardSpec]:
         expr = norm_text(str(fields.get("japanese_expression", note_key)))
         meaning = norm_text(str(fields.get("english_meaning", "")))
         structure = str(fields.get("grammar_structure", "") or "").strip()
         examples = fields.get("examples") if isinstance(fields.get("examples"), list) else []
         ex0 = _first_example(examples)
+        ex0_parts = _split_example(ex0)
         label_tags = _label_tags_from_fields(fields)
         note = _import_note_for_back(fields)
         back: dict[str, Any] = {
@@ -107,17 +157,61 @@ class CardFactory:
         if note:
             back["notes"] = note
 
-        # Single card per grammar point: front = example only, back = meaning + structure + examples
+        specs: list[CardSpec] = []
+
+        # Meaning recognition: front = expression + example; back = meaning + structure + examples
         ct = CardType.GRAMMAR_MEANING_RECOGNITION
-        return [
+        specs.append(
             CardSpec(
                 card_id=stable_card_id(deck_name, "grammar", level, expr, ct),
                 card_type=ct,
                 tags=_tags_base("grammar", level, ct) + label_tags,
                 front={"expression": expr, "example": ex0},
-                back=back,
+                back=dict(back),
             )
-        ]
+        )
+
+        # Structure production: cue with meaning; answer is grammar_structure
+        if cards_config.grammar_structure_production and _is_usable_grammar_structure(structure):
+            ct = CardType.GRAMMAR_STRUCTURE_PRODUCTION
+            specs.append(
+                CardSpec(
+                    card_id=stable_card_id(deck_name, "grammar", level, expr, ct),
+                    card_type=ct,
+                    tags=_tags_base("grammar", level, ct) + label_tags,
+                    front={
+                        "prompt": "Recall the grammar structure.",
+                        "meaning": meaning,
+                        "expression": expr,
+                    },
+                    back=dict(back),
+                )
+            )
+
+        # Cloze: hide grammar fragment in an example sentence when it appears
+        if cards_config.grammar_cloze and ex0_parts.get("jp"):
+            fragments = _grammar_expression_fragments(expr)
+            cloze_result = _make_cloze_sentence(ex0_parts["jp"], fragments)
+            if cloze_result:
+                cloze_text, blank = cloze_result
+                ct = CardType.GRAMMAR_CLOZE
+                specs.append(
+                    CardSpec(
+                        card_id=stable_card_id(deck_name, "grammar", level, expr, ct),
+                        card_type=ct,
+                        tags=_tags_base("grammar", level, ct) + label_tags,
+                        front={
+                            "prompt": "Fill in the blank.",
+                            "sentence_cloze": cloze_text,
+                            "blank": blank,
+                            "expression": expr,
+                            "example": ex0,
+                        },
+                        back=dict(back),
+                    )
+                )
+
+        return specs
 
     def _kanji(self, *, deck_name: str, level: str, note_key: str, fields: dict[str, Any]) -> list[CardSpec]:
         kanji = (fields.get("kanji") or note_key or "").strip()
